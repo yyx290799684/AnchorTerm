@@ -1,0 +1,6 @@
+{
+  "name": "AnchorTerm",
+  "description": "Android SSH, Telnet, SFTP, FTP, and FTPS terminal client with encrypted Keystore vault, biometric lock, multi-tab VT100/xterm-256color emulator, and SAF file transfers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

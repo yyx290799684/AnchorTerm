@@ -1,0 +1,420 @@
+<resources>
+    <string name="app_name">AnchorTerm</string>
+
+    <!-- Navigation -->
+    <string name="nav_sessions">Sessions</string>
+    <string name="nav_terminal">Terminal</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_keys">Vault</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Channels & Foreground Service -->
+    <string name="channel_active_sessions">Active Sessions</string>
+    <string name="channel_transfers">File Transfers</string>
+    <string name="channel_alerts">Connection Alerts</string>
+    <string name="fgs_title">AnchorTerm Active</string>
+    <string name="fgs_status_sessions">%1$d active terminal session(s)</string>
+    <string name="fgs_status_sessions_transfers">%1$d active session(s) · %2$d transfer(s)</string>
+    <string name="fgs_title_single">%1$s (%2$s)</string>
+    <string name="fgs_title_multi">%1$d connected device(s)</string>
+    <string name="fgs_title_multi_transfers">%1$d connected · %2$d transfer(s)</string>
+    <string name="fgs_state_connected">Connected</string>
+    <string name="fgs_state_connecting">Connecting</string>
+    <string name="fgs_state_reconnecting">Reconnecting</string>
+    <string name="fgs_state_disconnected">Disconnected</string>
+    <string name="fgs_state_error">Error</string>
+    <string name="fgs_more_devices">+%1$d more device(s)</string>
+    <string name="fgs_chip_multi">%1$d live</string>
+    <string name="fgs_chip_connecting">Conn…</string>
+    <string name="fgs_chip_reconnecting">Retry</string>
+    <string name="action_disconnect_all">Disconnect All</string>
+
+    <!-- Common Actions -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_duplicate">Duplicate</string>
+    <string name="action_connect">Connect</string>
+    <string name="action_reconnect">Reconnect</string>
+    <string name="action_close">Close</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_search">Search</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_export">Export</string>
+    <string name="action_import">Import</string>
+    <string name="action_trust_save">Trust &amp; Save</string>
+    <string name="action_reject">Reject</string>
+    <string name="action_submit">Submit</string>
+
+    <!-- Sessions -->
+    <string name="sessions_title">Connections</string>
+    <string name="sessions_search_hint">Search by name or host…</string>
+    <string name="sessions_quick_connect">Quick Connect</string>
+    <string name="sessions_new">New Session</string>
+    <string name="sessions_favorites">Favorites</string>
+    <string name="sessions_all_groups">All</string>
+    <string name="sessions_empty_title">Your encrypted terminal vault is ready</string>
+    <string name="sessions_empty_subtitle">Add an SSH, SFTP, Telnet, FTP, or FTPS host — or open a non-persistent Quick Connect session.</string>
+    <string name="sessions_delete_title">Delete Session?</string>
+    <string name="sessions_delete_body">Remove \"%1$s\" and its encrypted password from this device?</string>
+    <string name="sessions_export_title">Export Sessions</string>
+    <string name="sessions_export_warning">By default, exported JSON excludes all passwords. Enable encrypted secret export only with a strong passphrase.</string>
+    <string name="sessions_export_include_secrets">Include AES-256 encrypted passwords</string>
+    <string name="sessions_export_passphrase">Export passphrase</string>
+    <string name="sessions_open_files">Browse Files</string>
+
+    <!-- Session Editor -->
+    <string name="editor_new_title">New Session</string>
+    <string name="editor_edit_title">Edit Session</string>
+    <string name="editor_quick_title">Quick Connect (Not Saved)</string>
+    <string name="editor_quick_banner">Ephemeral session: host and credentials stay in memory only and are wiped on close.</string>
+    <string name="editor_name">Display name</string>
+    <string name="editor_name_auto_hint">Blank = auto sysname</string>
+    <string name="editor_group">Group</string>
+    <string name="editor_protocol">Protocol</string>
+    <string name="editor_host">Host or IP</string>
+    <string name="editor_port">Port</string>
+    <string name="editor_username">Username</string>
+    <string name="editor_auth_type">Authentication</string>
+    <string name="editor_password">Password</string>
+    <string name="editor_private_key">Private Key</string>
+    <string name="editor_no_keys">No SSH keys yet — generate or import one in Keys.</string>
+    <string name="editor_keepalive">Keepalive interval (sec)</string>
+    <string name="editor_timeout">Connection timeout (sec)</string>
+    <string name="editor_notes">Notes</string>
+    <string name="editor_err_host">Enter a valid hostname or IP address.</string>
+    <string name="editor_err_port">Port must be between 1 and 65535.</string>
+    <string name="editor_err_user">Username is required for this protocol.</string>
+
+    <!-- Terminal -->
+    <string name="terminal_empty_title">No Active Terminals</string>
+    <string name="terminal_empty_subtitle">Open an SSH or Telnet session from Connections to start a multi-tab shell.</string>
+    <string name="terminal_input_hint">Type command or text…</string>
+    <string name="terminal_send">Send</string>
+    <string name="terminal_search_hint">Search scrollback…</string>
+    <string name="terminal_paste_confirm_title">Confirm Paste</string>
+    <string name="terminal_paste_confirm_body">Send %1$d characters from clipboard to this terminal?</string>
+    <string name="terminal_network_switched">Network switched to %1$s. Reconnect active session if stalled.</string>
+    <string name="terminal_logging_on">Encrypted session logging enabled (sensitive lines redacted)</string>
+    <string name="terminal_logging_off">Session logging paused</string>
+    <string name="terminal_font_size">Font %1$.0fsp</string>
+    <string name="terminal_keyboard_toggle">Toggle keyboard</string>
+    <string name="terminal_toolbar_collapse">Collapse toolbar</string>
+    <string name="terminal_toolbar_expand">Expand toolbar</string>
+    <string name="terminal_fullscreen">Fullscreen</string>
+    <string name="terminal_exit_fullscreen">Exit fullscreen</string>
+    <string name="terminal_wrap_on">Wrap ON</string>
+    <string name="terminal_wrap_off">Wrap OFF</string>
+    <string name="peer_auto">Auto</string>
+    <string name="peer_server">Server</string>
+    <string name="peer_router">Router</string>
+    <string name="peer_mode_title">Peer mode</string>
+
+    <!-- Custom Shortcuts -->
+    <string name="shortcuts_manage_title">Shortcut Schemes</string>
+    <string name="shortcuts_manage">Shortcuts</string>
+    <string name="shortcuts_new">New Scheme</string>
+    <string name="shortcuts_new_title">Create Shortcut Scheme</string>
+    <string name="shortcuts_edit_title">Edit Shortcut Scheme</string>
+    <string name="shortcuts_priority_hint">Session binding overrides group binding; otherwise Server/Router auto preset is used.</string>
+    <string name="shortcuts_follow_group">Follow group / Auto</string>
+    <string name="shortcuts_group_default">Auto (by peer type)</string>
+    <string name="shortcuts_binding_label">Shortcut scheme</string>
+    <string name="shortcuts_preset_server">Server Default</string>
+    <string name="shortcuts_preset_router">Router Default</string>
+    <string name="shortcuts_builtin_badge">Preset</string>
+    <string name="shortcuts_customized_badge">Customized</string>
+    <string name="shortcuts_reset_default">Reset</string>
+    <string name="shortcuts_reset_title">Reset to Default Preset?</string>
+    <string name="shortcuts_reset_body">Restore \"%1$s\" back to its built-in buttons?</string>
+    <string name="shortcuts_edit_active">Edit active scheme</string>
+    <string name="shortcuts_name_label">Scheme name</string>
+    <string name="shortcuts_name_hint">e.g. Huawei Core, Linux Ops</string>
+    <string name="shortcuts_current_keys">Buttons (%1$d)</string>
+    <string name="shortcuts_add_phrase">Add Phrase</string>
+    <string name="shortcuts_add_key_candidates">Tap to add special keys</string>
+    <string name="shortcuts_empty_items">Add special keys or custom phrases below.</string>
+    <string name="shortcuts_type_key">Special key</string>
+    <string name="shortcuts_cat_basic">Basic</string>
+    <string name="shortcuts_cat_nav">Arrows &amp; Nav</string>
+    <string name="shortcuts_cat_ctrl">Ctrl Combos</string>
+    <string name="shortcuts_cat_sym">Symbols</string>
+    <string name="shortcuts_cat_fn">F1–F12</string>
+    <string name="shortcuts_phrase_dialog_title">Custom Phrase Button</string>
+    <string name="shortcuts_phrase_label">Button name</string>
+    <string name="shortcuts_phrase_label_hint">e.g. Routes, Interface</string>
+    <string name="shortcuts_phrase_value">Phrase / Command</string>
+    <string name="shortcuts_phrase_value_hint">e.g. display ip routing-table</string>
+    <string name="shortcuts_phrase_append_enter">Press Enter after sending</string>
+    <string name="shortcuts_delete_title">Delete Shortcut Scheme?</string>
+    <string name="shortcuts_delete_body">Delete \"%1$s\"? Linked sessions and groups will revert to default.</string>
+    <string name="shortcuts_err_name">Enter a scheme name.</string>
+    <string name="shortcuts_err_items">Add at least one key or phrase button.</string>
+    <string name="shortcuts_err_phrase_label">Enter a button name.</string>
+    <string name="shortcuts_err_phrase_value">Enter the phrase or command text.</string>
+    <string name="shortcuts_manage_action">+ Manage schemes</string>
+    <string name="shortcuts_tab_combos">Schemes</string>
+    <string name="shortcuts_tab_keys">Key Sets</string>
+    <string name="shortcuts_tab_phrases">Phrases</string>
+    <string name="shortcuts_combo_keys_label">Row 1: Special Keys Set</string>
+    <string name="shortcuts_combo_phrases_label">Row 2: Custom Phrase Group</string>
+    <string name="shortcuts_combo_summary">%1$s + %2$s</string>
+    <string name="shortcuts_new_combo">New Scheme</string>
+    <string name="shortcuts_new_key_set">New Key Set</string>
+    <string name="shortcuts_new_phrase_set">New Phrase Group</string>
+    <string name="shortcuts_edit_key_set_title">Edit Special Keys Set</string>
+    <string name="shortcuts_edit_phrase_set_title">Edit Phrase Group</string>
+    <string name="shortcuts_empty_phrase_row">+ Add phrases</string>
+    <string name="shortcuts_preset_keys_server">Server Keys</string>
+    <string name="shortcuts_preset_keys_router">Router Keys</string>
+    <string name="shortcuts_preset_phrases_server">Server Phrases</string>
+    <string name="shortcuts_preset_phrases_router">Router Phrases</string>
+    <string name="shortcuts_keys_count">%1$d keys</string>
+    <string name="shortcuts_phrases_count">%1$d phrases</string>
+    <string name="shortcuts_err_keys">Add at least one special key.</string>
+    <string name="shortcuts_err_phrases">Add at least one custom phrase.</string>
+
+    <!-- Files -->
+    <string name="files_title">File Transfer</string>
+    <string name="files_select_server">Select Host</string>
+    <string name="files_upload">Upload</string>
+    <string name="files_download">Download</string>
+    <string name="files_mkdir">New Folder</string>
+    <string name="files_rename">Rename</string>
+    <string name="files_hidden">Hidden</string>
+    <string name="files_queue">Transfer Queue</string>
+    <string name="files_empty_server">Connect an SFTP, FTP, or FTPS host to browse and transfer files using Android SAF.</string>
+    <string name="files_empty_dir">This directory is empty.</string>
+    <string name="files_conflict_policy">Conflict</string>
+    <string name="files_delete_title">Delete Remote Item?</string>
+    <string name="files_delete_body">Permanently delete \"%1$s\" on the remote server?</string>
+    <string name="files_mkdir_title">Create Folder</string>
+    <string name="files_rename_title">Rename Item</string>
+    <string name="files_name_hint">Name</string>
+    <string name="files_clear_finished">Clear Finished</string>
+    <string name="files_saf_hint">Local files use Android System File Picker (no broad storage permission requested).</string>
+
+    <!-- Keys & Known Hosts -->
+    <string name="keys_title">Vault &amp; Trust</string>
+    <string name="keys_tab_ssh">SSH Keys</string>
+    <string name="keys_tab_hosts">Known Hosts</string>
+    <string name="keys_generate">Generate</string>
+    <string name="keys_import">Import</string>
+    <string name="keys_empty">No SSH keys stored. Generate ED25519, ECDSA, or RSA keys or import an OpenSSH/PEM private key.</string>
+    <string name="hosts_empty">No trusted hosts yet. Fingerprints are saved after you verify them on first SSH/SFTP connection.</string>
+    <string name="hosts_search_hint">Search hosts or fingerprints…</string>
+    <string name="keys_gen_title">Generate SSH Key Pair</string>
+    <string name="keys_import_title">Import Private Key</string>
+    <string name="keys_name_hint">Key name</string>
+    <string name="keys_passphrase_hint">Passphrase (optional)</string>
+    <string name="keys_pem_hint">Paste OpenSSH / PEM private key…</string>
+    <string name="keys_pick_file">Pick Key File (SAF)</string>
+    <string name="keys_copy_pub">Copy Public Key</string>
+    <string name="keys_delete_title">Delete SSH Key?</string>
+    <string name="keys_delete_body">Delete \"%1$s\" and its encrypted private key from Android Keystore?</string>
+    <string name="hosts_delete_title">Reset Host Fingerprint?</string>
+    <string name="hosts_delete_body">Remove saved fingerprint for %1$s:%2$d? You will be asked to verify it on next connect.</string>
+
+    <!-- User Accounts (Credentials) -->
+    <string name="keys_tab_accounts">Accounts</string>
+    <string name="accounts_new">New Account</string>
+    <string name="accounts_empty">No saved user accounts yet. Create reusable username/password or SSH key accounts so updating credentials updates every linked device automatically.</string>
+    <string name="account_new_title">New Account</string>
+    <string name="account_edit_title">Edit Account</string>
+    <string name="account_label">Account name</string>
+    <string name="account_label_hint">e.g. Prod Ops Root</string>
+    <string name="account_new_password">New password (optional)</string>
+    <string name="account_password_keep_hint">Encrypted password saved — leave blank to keep current password.</string>
+    <string name="account_clear_password">Clear saved password</string>
+    <string name="account_sync_notice">Linked to %1$d device(s). Updating here applies automatically to all of them.</string>
+    <string name="account_device_count">%1$d device(s)</string>
+    <string name="account_password_saved">Password saved</string>
+    <string name="account_password_empty">No password</string>
+    <string name="account_delete_title">Delete Account?</string>
+    <string name="account_delete_body">Delete account \"%1$s\"? Linked devices will keep their username and detach from this account.</string>
+    <string name="account_delete_body_with_devices">Delete account \"%1$s\"? %2$d linked device(s) will keep their username and detach from this account.</string>
+    <string name="account_err_label">Enter an account name or username.</string>
+    <string name="account_err_username">Username is required for this auth method.</string>
+    <string name="auth_password">Password</string>
+    <string name="auth_ssh_key">SSH Key</string>
+    <string name="auth_mfa">MFA / Interactive</string>
+    <string name="auth_anonymous">Anonymous</string>
+    <string name="cd_toggle_password">Toggle password visibility</string>
+    <string name="editor_account_source">Login account</string>
+    <string name="editor_account_manual">Manual entry (device-only)</string>
+    <string name="editor_account_add_new">+ New account</string>
+    <string name="editor_account_linked_hint">Synced from saved account — update it once to update all linked devices.</string>
+    <string name="editor_account_edit">Edit</string>
+    <string name="editor_group_add_new">+ New group</string>
+
+    <!-- Groups -->
+    <string name="groups_manage">Groups</string>
+    <string name="groups_manage_title">Manage Groups</string>
+    <string name="groups_new">New Group</string>
+    <string name="groups_new_title">Create Group</string>
+    <string name="groups_edit_title">Edit Group</string>
+    <string name="groups_empty">No groups yet.</string>
+    <string name="groups_name_label">Group name</string>
+    <string name="groups_name_hint">e.g. Production, Lab, Bastion</string>
+    <string name="groups_device_count">%1$d device(s)</string>
+    <string name="groups_delete_title">Delete Group?</string>
+    <string name="groups_delete_body">Delete group \"%1$s\"?</string>
+    <string name="groups_delete_body_with_devices">Delete group \"%1$s\"? %2$d device(s) will be moved to \"%3$s\".</string>
+    <string name="groups_err_empty">Group name cannot be empty.</string>
+    <string name="groups_err_duplicate">A group with this name already exists.</string>
+
+    <!-- Security Dialogs -->
+    <string name="hostkey_new_title">Verify Host Key</string>
+    <string name="hostkey_changed_title">WARNING: Host Key Changed!</string>
+    <string name="hostkey_new_body">First connection to %1$s:%2$d. Confirm the server fingerprint matches your administrator\'s record before trusting.</string>
+    <string name="hostkey_changed_body">The host key for %1$s:%2$d has changed! This may indicate a man-in-the-middle attack or server rebuild. Connection is blocked for your safety.</string>
+    <string name="hostkey_saved_fp">Saved fingerprint:</string>
+    <string name="hostkey_received_fp">Received fingerprint:</string>
+    <string name="plaintext_risk_title">Unencrypted Protocol Warning</string>
+    <string name="plaintext_risk_body">%1$s transmits usernames, passwords, and data in plaintext over the network. Anyone on the path may intercept or alter traffic. Prefer SSH or SFTP/FTPS whenever possible.</string>
+    <string name="plaintext_risk_confirm">I understand the risk — Connect</string>
+    <string name="lock_title">AnchorTerm Locked</string>
+    <string name="lock_subtitle">Unlock with biometrics or your PIN to access encrypted hosts and keys.</string>
+    <string name="lock_use_biometric">Use Biometrics</string>
+    <string name="lock_use_pin">Enter PIN</string>
+    <string name="lock_invalid_pin">Invalid PIN (%1$d attempts left)</string>
+    <string name="lock_locked_out">Too many attempts. Try again in %1$ds.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_appearance">Appearance &amp; Language</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_theme">App Theme</string>
+    <string name="settings_section_terminal">Terminal</string>
+    <string name="settings_terminal_theme">Color Scheme</string>
+    <string name="settings_font_size">Default Font Size</string>
+    <string name="settings_scrollback">Scrollback Buffer</string>
+    <string name="settings_extra_keys">Show Extra Key Bar</string>
+    <string name="settings_confirm_paste">Confirm Before Pasting</string>
+    <string name="settings_section_security">Security &amp; Vault</string>
+    <string name="settings_app_lock">App Lock (Biometric / PIN)</string>
+    <string name="settings_setup_pin">Set / Change PIN</string>
+    <string name="settings_flag_secure">Screenshot Protection (FLAG_SECURE)</string>
+    <string name="settings_clipboard_clear">Auto-Clear Clipboard</string>
+    <string name="settings_session_logging">Encrypted Session Logging</string>
+    <string name="settings_export_diag">Export Redacted Diagnostics</string>
+    <string name="settings_clear_logs">Clear Encrypted Logs</string>
+    <string name="settings_section_connection">Connections &amp; Notifications</string>
+    <string name="settings_timeout">Default Timeout (sec)</string>
+    <string name="settings_keepalive">Default Keepalive (sec)</string>
+    <string name="settings_fgs">Foreground Session Service</string>
+    <string name="settings_notify_transfer">Notify Transfer Complete</string>
+    <string name="settings_notify_disconnect">Notify Connection Lost</string>
+    <string name="settings_section_help">Help &amp; Error Codes</string>
+    <string name="settings_notif_perm_hint">Notification permission denied. Foreground terminal remains fully functional; enable in system settings to show session/transfer alerts.</string>
+    <string name="settings_grant_notif">Allow Notifications</string>
+    <string name="settings_live_updates_hint">Android Live Updates (promoted status bar chip &amp; lock screen card) is turned off for AnchorTerm in system settings.</string>
+    <string name="settings_live_updates_enabled">Android Live Updates enabled — active sessions appear in the status bar chip and lock screen when backgrounded.</string>
+    <string name="settings_live_updates_open">Enable Live Updates</string>
+
+    <!-- Web Console -->
+    <string name="lan_import_title">Web Console</string>
+    <string name="lan_import_running">Listening on local network</string>
+    <string name="lan_import_stopped">Service stopped</string>
+    <string name="lan_import_port_label">HTTP port (1024–65535)</string>
+    <string name="lan_import_err_port">Enter a port between 1024 and 65535.</string>
+    <string name="lan_import_start">Start Web Console</string>
+    <string name="lan_import_url_label">Open on a computer on the same Wi-Fi</string>
+    <string name="lan_import_no_wifi_hint">No LAN IP detected. Connect this phone to Wi-Fi and restart.</string>
+    <string name="lan_import_pin_label">Access PIN (required in browser)</string>
+    <string name="lan_import_refresh_pin">Regenerate PIN</string>
+    <string name="lan_import_activity">%1$d request(s) · Last: %2$s</string>
+    <string name="lan_import_help_body">Manage sessions, groups, shortcut schemes, terminal themes, and SecureCRT keyword highlight rules from a PC browser. Saved passwords and private keys are never exposed over HTTP. Turn this off when finished.</string>
+    <string name="lan_import_banner_active">Web Console active: %1$s · PIN %2$s</string>
+
+    <!-- Multi-select Batch Management -->
+    <string name="multiselect_action">Select</string>
+    <string name="multiselect_count">%1$d selected</string>
+    <string name="multiselect_select_all">Select All</string>
+    <string name="multiselect_deselect_all">Clear</string>
+    <string name="multiselect_move_group">Group</string>
+    <string name="multiselect_bind_credential">Account</string>
+    <string name="multiselect_unbind_credential">Unbind account (manual)</string>
+    <string name="multiselect_shortcut">Shortcuts</string>
+    <string name="multiselect_delete_title">Delete %1$d Sessions?</string>
+    <string name="multiselect_delete_body">Remove %1$d selected session(s) and their encrypted passwords from this device?</string>
+
+    <!-- View Mode & Reordering -->
+    <string name="view_mode_list">List view</string>
+    <string name="view_mode_grid">Tile view</string>
+    <string name="reorder_action">Reorder</string>
+    <string name="reorder_done">Done</string>
+    <string name="reorder_move_up">Move up</string>
+    <string name="reorder_move_down">Move down</string>
+    <string name="reorder_move_prev">Move earlier</string>
+    <string name="reorder_move_next">Move later</string>
+    <string name="reorder_hint_devices">Long-press and drag or use arrows to reorder devices within each group</string>
+    <string name="reorder_groups_hint">Long-press and drag or use arrows to adjust group display order</string>
+    <string name="reorder_groups_action">Order</string>
+    <string name="reorder_drag_handle">Drag to reorder</string>
+
+    <!-- Terminal Selection & Image Sharing -->
+    <string name="terminal_select_mode">Select Text</string>
+    <string name="terminal_select_drag_hint">Drag on the terminal to select text, or long-press any word</string>
+    <string name="terminal_select_screen">Screen</string>
+    <string name="terminal_share_image">Share Image</string>
+    <string name="terminal_share_image_failed">Could not generate or share image.</string>
+
+    <!-- SecureCRT Keyword Highlighting -->
+    <string name="keyword_highlight_title">Keyword Highlighting (SecureCRT .ini)</string>
+    <string name="keyword_highlight_off">Off</string>
+    <string name="keyword_highlight_import">Import .ini</string>
+    <string name="keyword_highlight_new">New</string>
+    <string name="keyword_highlight_edit_rules">Edit Rules</string>
+    <string name="keyword_highlight_rules_count">%1$d rules</string>
+    <string name="keyword_highlight_builtin">Built-in</string>
+    <string name="keyword_highlight_customized">Customized</string>
+    <string name="keyword_highlight_reset">Reset Default</string>
+    <string name="keyword_highlight_reset_title">Reset to Built-in?</string>
+    <string name="keyword_highlight_reset_body">Restore \"%1$s\" back to its original built-in rules?</string>
+    <string name="keyword_highlight_delete_title">Delete Keyword Scheme?</string>
+    <string name="keyword_highlight_delete_body">Remove imported scheme \"%1$s\"?</string>
+    <string name="keyword_highlight_toolbar">Keyword Highlight</string>
+    <string name="keyword_highlight_hint">Supports SecureCRT Keyword List V2/V3 (.ini) files. Existing ANSI colors are preserved.</string>
+    <string name="keyword_editor_name">Scheme name</string>
+    <string name="keyword_editor_match_case">Match case</string>
+    <string name="keyword_editor_add_rule">Add Rule</string>
+    <string name="keyword_editor_edit_rule">Edit Highlight Rule</string>
+    <string name="keyword_editor_pattern">Keyword or Regex</string>
+    <string name="keyword_editor_regex">Regular expression</string>
+    <string name="keyword_editor_bold">Bold text</string>
+    <string name="keyword_editor_color_hex">Color (#RRGGBB)</string>
+    <string name="keyword_editor_badge_regex">Regex</string>
+    <string name="keyword_editor_badge_literal">Text</string>
+    <string name="keyword_editor_badge_bold">B</string>
+    <string name="keyword_editor_err_empty_pattern">Enter a keyword or regex pattern.</string>
+    <string name="keyword_editor_err_bad_color">Enter a valid 6-digit hex color (e.g. #22D3EE).</string>
+    <string name="keyword_editor_err_no_rules">Add at least one highlight rule.</string>
+    <string name="keyword_editor_err_name">Enter a scheme name.</string>
+
+    <!-- Session Logs Manager -->
+    <string name="logs_title">Session Logs</string>
+    <string name="logs_subtitle">%1$d encrypted log file(s)</string>
+    <string name="logs_manage_button">Manage Session Logs</string>
+    <string name="logs_toggle_cd">Record session log</string>
+    <string name="logs_empty">No session logs yet</string>
+    <string name="logs_empty_hint">Tap the record button in a terminal toolbar to save output as DeviceName_DateTime.enc.</string>
+    <string name="logs_no_matches">No matching logs found</string>
+    <string name="logs_search_hint">Search device or filename…</string>
+    <string name="logs_search_content_hint">Search inside log…</string>
+    <string name="logs_filter_only">Matches</string>
+    <string name="logs_matches_count">%1$d match(es)</string>
+    <string name="logs_empty_content">(This log file is empty)</string>
+    <string name="logs_diagnostic_badge">System Diagnostics</string>
+    <string name="logs_export_plain">Export .log</string>
+    <string name="logs_share_plain">Share .log</string>
+    <string name="logs_delete_title">Delete Log File?</string>
+    <string name="logs_delete_body">Permanently delete \"%1$s\"?</string>
+    <string name="logs_clear_all_title">Clear All Logs?</string>
+    <string name="logs_clear_all_body">Permanently delete all encrypted session and diagnostic logs from this device?</string>
+    <string name="action_refresh">Refresh</string>
+</resources>
