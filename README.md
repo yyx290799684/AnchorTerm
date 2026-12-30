@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/assets/aistudio/AnchorTerm-Lemon-Play_aaba839c.png" alt="AnchorTerm Logo" width="96" height="96" />
+  <img src="public/assets/aistudio/icon.png" alt="AnchorTerm Logo" width="96" height="96" />
   <h1>AnchorTerm</h1>
   <p>面向网络工程师与运维人员的现代 Android 终端与文件传输客户端</p>
   <p>
