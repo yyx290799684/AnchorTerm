@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.yangyx.AnchorTerm.model.AppLanguage
+import com.yangyx.AnchorTerm.model.AppLockMode
 import com.yangyx.AnchorTerm.model.ConflictPolicy
 import com.yangyx.AnchorTerm.model.SessionViewMode
 import com.yangyx.AnchorTerm.model.TerminalColorScheme
@@ -31,6 +32,7 @@ data class UserSettings(
     val defaultTimeoutSec: Int = 15,
     val defaultKeepaliveSec: Int = 30,
     val appLockEnabled: Boolean = false,
+    val appLockMode: AppLockMode = AppLockMode.ON_BACKGROUND,
     val appLockTimeoutSec: Int = 0,
     val flagSecure: Boolean = false,
     val clipboardClearSec: Int = 60,
@@ -62,6 +64,8 @@ class AppPreferences(private val context: Context) {
             defaultTimeoutSec = (prefs[KEY_TIMEOUT] ?: 15).coerceIn(5, 120),
             defaultKeepaliveSec = (prefs[KEY_KEEPALIVE] ?: 30).coerceIn(5, 300),
             appLockEnabled = prefs[KEY_APP_LOCK] ?: false,
+            appLockMode = prefs[KEY_LOCK_MODE]?.let { runCatching { AppLockMode.valueOf(it) }.getOrNull() }
+                ?: AppLockMode.ON_BACKGROUND,
             appLockTimeoutSec = prefs[KEY_LOCK_TIMEOUT] ?: 0,
             flagSecure = prefs[KEY_FLAG_SECURE] ?: false,
             clipboardClearSec = prefs[KEY_CLIPBOARD_CLEAR] ?: 60,
@@ -97,6 +101,8 @@ class AppPreferences(private val context: Context) {
                 defaultTimeoutSec = prefs[KEY_TIMEOUT] ?: 15,
                 defaultKeepaliveSec = prefs[KEY_KEEPALIVE] ?: 30,
                 appLockEnabled = prefs[KEY_APP_LOCK] ?: false,
+                appLockMode = prefs[KEY_LOCK_MODE]?.let { runCatching { AppLockMode.valueOf(it) }.getOrNull() }
+                    ?: AppLockMode.ON_BACKGROUND,
                 appLockTimeoutSec = prefs[KEY_LOCK_TIMEOUT] ?: 0,
                 flagSecure = prefs[KEY_FLAG_SECURE] ?: false,
                 clipboardClearSec = prefs[KEY_CLIPBOARD_CLEAR] ?: 60,
@@ -126,6 +132,7 @@ class AppPreferences(private val context: Context) {
             prefs[KEY_TIMEOUT] = next.defaultTimeoutSec
             prefs[KEY_KEEPALIVE] = next.defaultKeepaliveSec
             prefs[KEY_APP_LOCK] = next.appLockEnabled
+            prefs[KEY_LOCK_MODE] = next.appLockMode.name
             prefs[KEY_LOCK_TIMEOUT] = next.appLockTimeoutSec
             prefs[KEY_FLAG_SECURE] = next.flagSecure
             prefs[KEY_CLIPBOARD_CLEAR] = next.clipboardClearSec
@@ -153,6 +160,7 @@ class AppPreferences(private val context: Context) {
         private val KEY_TIMEOUT = intPreferencesKey("default_timeout_sec")
         private val KEY_KEEPALIVE = intPreferencesKey("default_keepalive_sec")
         private val KEY_APP_LOCK = booleanPreferencesKey("app_lock_enabled")
+        private val KEY_LOCK_MODE = stringPreferencesKey("app_lock_mode")
         private val KEY_LOCK_TIMEOUT = intPreferencesKey("app_lock_timeout_sec")
         private val KEY_FLAG_SECURE = booleanPreferencesKey("flag_secure")
         private val KEY_CLIPBOARD_CLEAR = intPreferencesKey("clipboard_clear_sec")

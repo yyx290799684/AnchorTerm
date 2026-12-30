@@ -89,6 +89,9 @@
     <string name="editor_err_host">请输入有效的主机名或 IP 地址。</string>
     <string name="editor_err_port">端口范围必须为 1–65535。</string>
     <string name="editor_err_user">当前协议需要填写用户名。</string>
+    <string name="session_dup_title">会话重复提示</string>
+    <string name="session_dup_body">已存在会话名、IP/主机、端口和用户名完全相同的会话：\n%1$s（%2$s:%3$d，%4$s）\n\n是否仍要继续添加？</string>
+    <string name="session_dup_confirm">仍然添加</string>
 
     <!-- Terminal -->
     <string name="terminal_empty_title">暂无活跃终端</string>
@@ -300,7 +303,8 @@
     <string name="settings_setup_pin">设置 / 修改 PIN</string>
     <string name="settings_flag_secure">防截屏保护（FLAG_SECURE）</string>
     <string name="settings_clipboard_clear">剪贴板敏感内容自动清除</string>
-    <string name="settings_session_logging">加密会话日志</string>
+    <string name="settings_session_logging">自动开启会话日志</string>
+    <string name="settings_session_logging_desc">开启后所有会话（包括当前已打开会话）自动记录加密日志</string>
     <string name="settings_export_diag">导出脱敏诊断日志</string>
     <string name="settings_clear_logs">清除加密日志</string>
     <string name="settings_section_connection">连接与通知</string>
@@ -417,4 +421,86 @@
     <string name="logs_clear_all_title">清空全部日志？</string>
     <string name="logs_clear_all_body">确定永久删除本机所有加密的会话日志和诊断日志吗？</string>
     <string name="action_refresh">刷新</string>
+
+    <!-- Password Retry Prompt -->
+    <string name="pwd_retry_missing_title">请输入密码</string>
+    <string name="pwd_retry_wrong_title">密码错误</string>
+    <string name="pwd_retry_missing_body">会话 %1$s 未保存密码，请输入密码后继续连接。</string>
+    <string name="pwd_retry_wrong_body">%1$s 认证失败，请输入新密码后重新登录。</string>
+    <string name="pwd_retry_save_session">保存新密码到当前会话</string>
+    <string name="pwd_retry_save_account">同步更新到关联账号</string>
+
+    <!-- SSH Port Forwarding -->
+    <string name="pf_title">SSH 端口转发</string>
+    <string name="pf_toolbar_cd">端口转发</string>
+    <string name="pf_add">添加</string>
+    <string name="pf_new_title">新建转发规则</string>
+    <string name="pf_edit_title">编辑转发规则</string>
+    <string name="pf_hint">支持本地转发（-L）、远程转发（-R）和动态 SOCKS5 转发（-D），随 SSH 会话自动启停。</string>
+    <string name="pf_empty">暂未配置端口转发规则。</string>
+    <string name="pf_name_label">备注名称（可选）</string>
+    <string name="pf_name_hint">如：管理后台、SOCKS 代理</string>
+    <string name="pf_type_local">本地转发 (-L)</string>
+    <string name="pf_type_remote">远程转发 (-R)</string>
+    <string name="pf_type_dynamic">动态转发 (-D)</string>
+    <string name="pf_desc_local">将手机本地端口转发到可通过 SSH 服务器访问的目标地址。</string>
+    <string name="pf_desc_remote">将 SSH 服务器端口转发到可通过本机访问的目标地址。</string>
+    <string name="pf_desc_dynamic">在手机本地启动 SOCKS5 代理，流量经由 SSH 服务器动态转发。</string>
+    <string name="pf_local_bind">本地监听地址</string>
+    <string name="pf_remote_bind">远端监听地址</string>
+    <string name="pf_local_port">本地端口</string>
+    <string name="pf_remote_port">远端端口</string>
+    <string name="pf_target_host">目标主机</string>
+    <string name="pf_target_port">目标端口</string>
+    <string name="pf_count_badge">%1$d 条规则</string>
+
+    <!-- App Lock Upgrade -->
+    <string name="settings_app_lock_desc">用于保护已保存的密码、SSH 密钥和活跃终端会话，优先调用系统指纹/人脸/锁屏验证。</string>
+    <string name="settings_app_lock_timing">验证触发时机</string>
+    <string name="settings_app_lock_first_launch">仅首次启动</string>
+    <string name="settings_app_lock_background">每次从后台返回</string>
+    <string name="settings_setup_pin_optional">设置/修改备用应用 PIN（可选）</string>
+    <string name="lock_use_system_auth">使用指纹 / 人脸 / 锁屏验证解锁</string>
+
+    <!-- Macros -->
+    <string name="macro_manage">宏管理</string>
+    <string name="macro_title">宏管理</string>
+    <string name="macro_hint">统一维护可复用占位符（如 {PWD}），多个会话的 Logon Actions 可直接引用。敏感宏值采用系统密钥库加密存储，并在会话日志中自动脱敏。</string>
+    <string name="macro_empty">暂无宏变量。可新增如 PWD、ENABLE_PWD 等宏，供多个会话共用。</string>
+    <string name="macro_add">新增</string>
+    <string name="macro_new_title">新建宏</string>
+    <string name="macro_edit_title">编辑宏</string>
+    <string name="macro_name_label">宏名称</string>
+    <string name="macro_name_hint">如：PWD、ENABLE_PWD（引用时写为 {PWD}）</string>
+    <string name="macro_name_invalid">名称须为 1–40 位字母、数字、_、. 或 -</string>
+    <string name="macro_desc_label">备注说明（可选）</string>
+    <string name="macro_desc_hint">如：核心设备统一密码</string>
+    <string name="macro_value_label">宏值</string>
+    <string name="macro_value_keep_hint">留空则保持原有值不变</string>
+    <string name="macro_secret_toggle">设为敏感值（加密存储并脱敏）</string>
+    <string name="macro_secret_set">已设置加密值</string>
+    <string name="macro_secret_unset">未设置值</string>
+    <string name="macro_copy_placeholder">复制占位符</string>
+    <string name="macro_delete_title">删除宏</string>
+    <string name="macro_delete_body">确定删除宏 {%1$s} 吗？引用该宏的会话将不再自动替换此值。</string>
+
+    <!-- Logon Actions -->
+    <string name="logon_title">Logon Actions（自动交互）</string>
+    <string name="logon_hint">连接后按顺序匹配终端输出的 Expect 内容，命中后自动发送 Send 指令。支持直接输入文本或引用宏占位符（如 {PWD}）。</string>
+    <string name="logon_empty">暂未配置 Logon Actions 规则。</string>
+    <string name="logon_add">添加</string>
+    <string name="logon_new_title">新建 Logon Action</string>
+    <string name="logon_edit_title">编辑 Logon Action</string>
+    <string name="logon_expect_label">Expect（匹配输出）</string>
+    <string name="logon_expect_hint">如：Password: 或 &gt;</string>
+    <string name="logon_expect_required">Expect 内容不能为空</string>
+    <string name="logon_send_label">Send（自动发送）</string>
+    <string name="logon_send_hint">如：{PWD} 或 screen-length 0 temporary</string>
+    <string name="logon_insert_macro">快捷插入宏：</string>
+    <string name="logon_append_enter">末尾自动发送回车 (\\r)</string>
+    <string name="logon_regex_mode">Expect 使用正则表达式</string>
+    <string name="logon_hide_in_log">在会话日志中隐藏发送内容</string>
+    <string name="logon_count_badge">%1$d 条规则</string>
+    <string name="logon_manage_macros">管理宏</string>
+    <string name="logon_regex_invalid">正则表达式语法无效</string>
 </resources>

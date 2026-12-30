@@ -6,6 +6,10 @@ import com.yangyx.AnchorTerm.model.AuthPromptChallenge
 import com.yangyx.AnchorTerm.model.AuthType
 import com.yangyx.AnchorTerm.model.HostKeyChallenge
 import com.yangyx.AnchorTerm.model.PeerType
+import com.yangyx.AnchorTerm.model.PortForwardRule
+import com.yangyx.AnchorTerm.model.PortForwardState
+import com.yangyx.AnchorTerm.model.PortForwardStatus
+import com.yangyx.AnchorTerm.model.PortForwardType
 import com.yangyx.AnchorTerm.model.SessionConfig
 import com.yangyx.AnchorTerm.security.SshKeyManager
 import com.jcraft.jsch.ChannelShell
@@ -63,6 +67,7 @@ object SshSessionFactory {
             session.setPassword(credentials.password)
         }
 
+        val kbdPasswordUsed = AtomicBoolean(false)
         session.userInfo = object : UserInfo, UIKeyboardInteractive {
             override fun getPassphrase(): String? = credentials.keyPassphrase
             override fun getPassword(): String? = credentials.password
@@ -81,6 +86,12 @@ object SshSessionFactory {
                 val promptList = prompt?.map { it } ?: return emptyArray()
                 val echoList = echo?.map { it } ?: List(promptList.size) { false }
                 // If single password-like prompt and we already have password, respond immediately once.
+                val isSinglePasswordPrompt = promptList.size == 1 &&
+                    !echoList.firstOrNull().let { it == true } &&
+                    promptList[0].contains("password", ignoreCase = true)
+                if (isSinglePasswordPrompt && !credentials.password.isNullOrEmpty() && kbdPasswordUsed.compareAndSet(false, true)) {
+                    return arrayOf(credentials.password)
+                }
                 val responses = runBlocking {
                     onAuthPrompt(
                         AuthPromptChallenge(
@@ -259,7 +270,8 @@ class SshTerminalConnection(
     private val config: SessionConfig,
     private val credentials: SessionCredentials,
     private val securityRepository: SecurityRepository,
-    private val callbacks: TerminalCallbacks
+    private val callbacks: TerminalCallbacks,
+    private val onForwardStatusesChanged: (Map<String, PortForwardStatus>) -> Unit = {}
 ) : TerminalConnection {
 
     @Volatile
@@ -272,6 +284,9 @@ class SshTerminalConnection(
     private var inputStream: InputStream? = null
     private val connected = AtomicBoolean(false)
     private var readerThread: Thread? = null
+    private val activeRules = java.util.concurrent.ConcurrentHashMap<String, PortForwardRule>()
+    private val activeSocksServers = java.util.concurrent.ConcurrentHashMap<String, Socks5ProxyServer>()
+    private val forwardStatuses = java.util.concurrent.ConcurrentHashMap<String, PortForwardStatus>()
 
     override suspend fun connect(cols: Int, rows: Int) = withContext(Dispatchers.IO) {
         try {
@@ -312,6 +327,18 @@ class SshTerminalConnection(
             outputStream = outStream
             connected.set(true)
             callbacks.onConnected()
+
+            // Start any enabled SSH port forwarding rules (-L / -R / -D).
+            config.portForwards.forEach { rule ->
+                if (rule.enabled) {
+                    startPortForwardInternal(s, rule)
+                } else {
+                    forwardStatuses[rule.id] = PortForwardStatus(rule.id, PortForwardState.STOPPED)
+                }
+            }
+            if (config.portForwards.isNotEmpty()) {
+                onForwardStatusesChanged(forwardStatuses.toMap())
+            }
 
             readerThread = Thread({
                 val buf = ByteArray(8192)
@@ -367,8 +394,80 @@ class SshTerminalConnection(
         }.start()
     }
 
+    fun applyPortForward(rule: PortForwardRule) {
+        val s = session ?: return
+        if (!connected.get() || !s.isConnected) return
+        Thread {
+            if (rule.enabled) {
+                stopPortForwardInternal(s, rule.id)
+                startPortForwardInternal(s, rule)
+            } else {
+                stopPortForwardInternal(s, rule.id)
+                forwardStatuses[rule.id] = PortForwardStatus(rule.id, PortForwardState.STOPPED)
+            }
+            onForwardStatusesChanged(forwardStatuses.toMap())
+        }.start()
+    }
+
+    fun removePortForward(ruleId: String) {
+        val s = session
+        Thread {
+            stopPortForwardInternal(s, ruleId)
+            forwardStatuses.remove(ruleId)
+            onForwardStatusesChanged(forwardStatuses.toMap())
+        }.start()
+    }
+
+    private fun startPortForwardInternal(s: Session, rule: PortForwardRule) {
+        val bind = rule.bindHost.ifBlank { "127.0.0.1" }
+        try {
+            when (rule.type) {
+                PortForwardType.LOCAL -> {
+                    s.setPortForwardingL(bind, rule.localPort, rule.targetHost.ifBlank { "127.0.0.1" }, rule.targetPort)
+                }
+                PortForwardType.REMOTE -> {
+                    s.setPortForwardingR(bind, rule.localPort, rule.targetHost.ifBlank { "127.0.0.1" }, rule.targetPort)
+                }
+                PortForwardType.DYNAMIC -> {
+                    val server = Socks5ProxyServer(s, bind, rule.localPort)
+                    server.start()
+                    activeSocksServers[rule.id] = server
+                }
+            }
+            activeRules[rule.id] = rule
+            forwardStatuses[rule.id] = PortForwardStatus(rule.id, PortForwardState.ACTIVE)
+        } catch (t: Throwable) {
+            forwardStatuses[rule.id] = PortForwardStatus(
+                rule.id,
+                PortForwardState.ERROR,
+                t.message ?: "Failed"
+            )
+        }
+    }
+
+    private fun stopPortForwardInternal(s: Session?, ruleId: String) {
+        activeSocksServers.remove(ruleId)?.stop()
+        val old = activeRules.remove(ruleId) ?: return
+        if (s != null && s.isConnected) {
+            runCatching {
+                when (old.type) {
+                    PortForwardType.LOCAL -> s.delPortForwardingL(old.bindHost.ifBlank { "127.0.0.1" }, old.localPort)
+                    PortForwardType.REMOTE -> s.delPortForwardingR(old.bindHost.ifBlank { "127.0.0.1" }, old.localPort)
+                    PortForwardType.DYNAMIC -> Unit
+                }
+            }
+        }
+    }
+
     override fun disconnect() {
         connected.set(false)
+        activeSocksServers.values.forEach { runCatching { it.stop() } }
+        activeSocksServers.clear()
+        val s = session
+        activeRules.keys.toList().forEach { id -> stopPortForwardInternal(s, id) }
+        activeRules.clear()
+        forwardStatuses.clear()
+        onForwardStatusesChanged(emptyMap())
         runCatching { inputStream?.close() }
         runCatching { outputStream?.close() }
         runCatching { channel?.disconnect() }

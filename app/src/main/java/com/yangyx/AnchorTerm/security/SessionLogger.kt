@@ -32,6 +32,17 @@ class SessionLogger(
 
     private val previousLineByTab = mutableMapOf<String, String>()
     private val activeLogFileByTab = mutableMapOf<String, File>()
+    private val transientSecretsByTab = mutableMapOf<String, MutableSet<String>>()
+
+    @Volatile
+    var secretProvider: (() -> Collection<String>)? = null
+
+    fun registerTransientSecret(tabId: String, value: String) = synchronized(lock) {
+        val trimmed = value.trimEnd('\r', '\n')
+        if (trimmed.length >= 2) {
+            transientSecretsByTab.getOrPut(tabId) { linkedSetOf() }.add(trimmed)
+        }
+    }
 
     /**
      * Starts a fresh timestamped log file for [tabId] named `<device>_<yyyyMMdd_HHmmss>.enc`.
@@ -50,6 +61,7 @@ class SessionLogger(
     fun stopSessionLog(tabId: String) = synchronized(lock) {
         activeLogFileByTab.remove(tabId)
         previousLineByTab.remove(tabId)
+        transientSecretsByTab.remove(tabId)
     }
 
     fun getActiveLogFileName(tabId: String): String? = synchronized(lock) {
@@ -58,7 +70,8 @@ class SessionLogger(
 
     fun appendLine(tabId: String, sessionLabel: String, rawLine: String) = synchronized(lock) {
         val prev = previousLineByTab[tabId].orEmpty()
-        val entry = formatSessionLogEntry(prev, rawLine)
+        val secrets = collectSecretsForTab(tabId)
+        val entry = formatSessionLogEntry(prev, rawLine, secrets)
         previousLineByTab[tabId] = rawLine
         runCatching {
             val file = activeLogFileByTab[tabId] ?: allocateNewSessionFile(sessionLabel).also {
@@ -71,7 +84,7 @@ class SessionLogger(
     }
 
     fun appendDiagnostic(event: String) = synchronized(lock) {
-        val sanitized = LogRedactor.redact(event)
+        val sanitized = LogRedactor.redact(event, secretProvider?.invoke().orEmpty())
         val timestamp = timeFormat.format(Date())
         val entry = "[$timestamp] $sanitized"
         runCatching {
@@ -79,6 +92,14 @@ class SessionLogger(
             file.appendText(cipher.encrypt(entry) + "\n", Charsets.UTF_8)
             trimIfTooLarge(file)
         }
+    }
+
+    private fun collectSecretsForTab(tabId: String): Collection<String> {
+        val provided = secretProvider?.invoke().orEmpty()
+        val transient = transientSecretsByTab[tabId].orEmpty()
+        if (provided.isEmpty()) return transient
+        if (transient.isEmpty()) return provided
+        return provided + transient
     }
 
     fun readDecryptedDiagnosticLog(maxLines: Int = 250): List<String> = synchronized(lock) {
@@ -139,6 +160,7 @@ class SessionLogger(
         logDir.listFiles()?.forEach { it.delete() }
         previousLineByTab.clear()
         activeLogFileByTab.clear()
+        transientSecretsByTab.clear()
     }
 
     /**
@@ -216,8 +238,12 @@ class SessionLogger(
          * Formats a single terminal output line for raw session logging (no per-line timestamp;
          * the recording start time is encoded in the log filename), preserving secret redaction.
          */
-        fun formatSessionLogEntry(previousLine: String, rawLine: String): String =
-            LogRedactor.redactTerminalLine(previousLine, rawLine)
+        fun formatSessionLogEntry(
+            previousLine: String,
+            rawLine: String,
+            extraSecrets: Collection<String> = emptyList()
+        ): String =
+            LogRedactor.redactTerminalLine(previousLine, rawLine, extraSecrets)
 
         /**
          * Preserves readable Unicode letters/digits (including CJK device names) and ASCII `._-`,

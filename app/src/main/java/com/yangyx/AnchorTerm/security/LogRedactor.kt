@@ -19,7 +19,7 @@ object LogRedactor {
 
     fun isPasswordPrompt(line: String): Boolean = PROMPT_PASSWORD_HINT.matcher(line).find()
 
-    fun redact(input: String): String {
+    fun redact(input: String, extraSecrets: Collection<String> = emptyList()): String {
         var result = input
         for (pattern in SENSITIVE_LINE_PATTERNS) {
             result = pattern.matcher(result).replaceAll { match ->
@@ -33,13 +33,29 @@ object LogRedactor {
                 }
             }
         }
+        if (extraSecrets.isNotEmpty() && result.isNotEmpty()) {
+            val filtered = extraSecrets
+                .asSequence()
+                .filter { it.length >= 2 }
+                .distinct()
+                .sortedByDescending { it.length }
+            for (secret in filtered) {
+                if (result.contains(secret)) {
+                    result = result.replace(secret, "[REDACTED]")
+                }
+            }
+        }
         return result
     }
 
-    fun redactTerminalLine(previousLine: String, currentLine: String): String {
+    fun redactTerminalLine(
+        previousLine: String,
+        currentLine: String,
+        extraSecrets: Collection<String> = emptyList()
+    ): String {
         if (isPasswordPrompt(previousLine) && currentLine.isNotBlank()) {
             return "[REDACTED INPUT]"
         }
-        return redact(currentLine)
+        return redact(currentLine, extraSecrets)
     }
 }

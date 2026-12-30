@@ -198,3 +198,21 @@ interface TransferRecordDao {
     @Query("DELETE FROM transfer_records WHERE status IN ('COMPLETED', 'CANCELLED', 'SKIPPED')")
     suspend fun clearFinished()
 }
+
+@Dao
+interface MacroDao {
+    @Query("SELECT * FROM macros ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<MacroEntity>>
+
+    @Query("SELECT * FROM macros WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): MacroEntity?
+
+    @Query("SELECT * FROM macros WHERE UPPER(name) = UPPER(:name) LIMIT 1")
+    suspend fun getByName(name: String): MacroEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: MacroEntity)
+
+    @Query("DELETE FROM macros WHERE id = :id")
+    suspend fun deleteById(id: String)
+}

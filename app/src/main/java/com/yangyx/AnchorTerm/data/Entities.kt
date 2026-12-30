@@ -65,7 +65,21 @@ data class SessionEntity(
     val lastConnectedAt: Long,
     val plaintextRiskAckAt: Long,
     val notes: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val portForwardsJson: String = "[]",
+    val logonActionsJson: String = "[]"
+)
+
+@Entity(
+    tableName = "macros",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class MacroEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val isSecret: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "known_hosts")

@@ -2,6 +2,10 @@ package com.yangyx.AnchorTerm.data
 
 import com.yangyx.AnchorTerm.model.AuthType
 import com.yangyx.AnchorTerm.model.CredentialProfile
+import com.yangyx.AnchorTerm.model.LogonActionCodec
+import com.yangyx.AnchorTerm.model.MacroEngine
+import com.yangyx.AnchorTerm.model.MacroEntry
+import com.yangyx.AnchorTerm.model.PortForwardCodec
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.model.SessionConfig
 import com.yangyx.AnchorTerm.model.SessionGroup
@@ -11,6 +15,7 @@ import com.yangyx.AnchorTerm.model.ShortcutKind
 import com.yangyx.AnchorTerm.model.ShortcutProfile
 import com.yangyx.AnchorTerm.security.SecretVault
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -143,7 +148,9 @@ class SessionRepository(
         sortOrder = sortOrder,
         lastConnectedAt = lastConnectedAt,
         plaintextRiskAckAt = plaintextRiskAckAt,
-        notes = notes
+        notes = notes,
+        portForwards = PortForwardCodec.decode(portForwardsJson),
+        logonActions = LogonActionCodec.decode(logonActionsJson)
     )
 
     private fun SessionConfig.toEntity(): SessionEntity = SessionEntity(
@@ -167,7 +174,9 @@ class SessionRepository(
         sortOrder = sortOrder,
         lastConnectedAt = lastConnectedAt,
         plaintextRiskAckAt = plaintextRiskAckAt,
-        notes = notes
+        notes = notes,
+        portForwardsJson = PortForwardCodec.encode(portForwards),
+        logonActionsJson = LogonActionCodec.encode(logonActions)
     )
 }
 
@@ -529,4 +538,122 @@ class TransferRepository(
     suspend fun upsert(record: TransferRecordEntity) = dao.upsert(record)
     suspend fun delete(id: String) = dao.deleteById(id)
     suspend fun clearFinished() = dao.clearFinished()
+}
+
+class MacroRepository(
+    private val dao: MacroDao,
+    private val vault: SecretVault
+) {
+    @Volatile
+    private var secretValuesCache: List<String> = emptyList()
+
+    val macrosFlow: Flow<List<MacroEntry>> = dao.observeAll().map { list ->
+        val secrets = mutableListOf<String>()
+        val entries = list.map { entity ->
+            if (entity.isSecret) {
+                vault.getMacroValue(entity.id)?.takeIf { it.length >= 2 }?.let(secrets::add)
+            }
+            entity.toDomain()
+        }
+        secretValuesCache = secrets.distinct().sortedByDescending { it.length }
+        entries
+    }
+
+    fun cachedSecretValues(): List<String> = secretValuesCache
+
+    suspend fun saveMacro(
+        entry: MacroEntry,
+        newValue: String?,
+        clearValue: Boolean = false
+    ): Result<MacroEntry> {
+        val normalizedName = MacroEngine.normalizeName(entry.name)
+        if (!MacroEngine.isValidName(normalizedName)) {
+            return Result.failure(
+                IllegalArgumentException("Macro name must be 1-40 chars (A-Z, 0-9, _, ., -)")
+            )
+        }
+        val conflict = dao.getByName(normalizedName)
+        if (conflict != null && conflict.id != entry.id) {
+            return Result.failure(IllegalArgumentException("Macro {$normalizedName} already exists"))
+        }
+        val id = entry.id.ifBlank { UUID.randomUUID().toString() }
+        val now = System.currentTimeMillis()
+        when {
+            clearValue -> vault.removeMacroValue(id)
+            !newValue.isNullOrEmpty() -> vault.saveMacroValue(id, newValue)
+        }
+        val entity = MacroEntity(
+            id = id,
+            name = normalizedName,
+            description = entry.description.trim(),
+            isSecret = entry.isSecret,
+            updatedAt = now
+        )
+        dao.upsert(entity)
+        refreshSecretCache()
+        return Result.success(entity.toDomain())
+    }
+
+    suspend fun deleteMacro(id: String) {
+        dao.deleteById(id)
+        vault.removeMacroValue(id)
+        refreshSecretCache()
+    }
+
+    suspend fun getById(id: String): MacroEntry? = dao.getById(id)?.toDomain()
+
+    fun getValue(id: String): String? = vault.getMacroValue(id)
+
+    suspend fun getValueMap(): Map<String, String> {
+        val list = dao.observeAll().first()
+        return buildMap {
+            list.forEach { entity ->
+                val value = vault.getMacroValue(entity.id)
+                if (value != null) {
+                    put(entity.name.uppercase(), value)
+                }
+            }
+        }
+    }
+
+    suspend fun getMacroSnapshot(): com.yangyx.AnchorTerm.protocol.MacroSnapshot {
+        val list = dao.observeAll().first()
+        val values = linkedMapOf<String, String>()
+        val secretNames = linkedSetOf<String>()
+        val secretVals = mutableListOf<String>()
+        list.forEach { entity ->
+            val key = entity.name.uppercase()
+            if (entity.isSecret) secretNames.add(key)
+            val v = vault.getMacroValue(entity.id)
+            if (v != null) {
+                values[key] = v
+                if (entity.isSecret && v.length >= 2) secretVals.add(v)
+            }
+        }
+        secretValuesCache = secretVals.distinct().sortedByDescending { it.length }
+        return com.yangyx.AnchorTerm.protocol.MacroSnapshot(
+            values = values,
+            secretNames = secretNames
+        )
+    }
+
+    private suspend fun refreshSecretCache() {
+        val list = dao.observeAll().first()
+        val secrets = mutableListOf<String>()
+        list.forEach { entity ->
+            if (entity.isSecret) {
+                vault.getMacroValue(entity.id)?.takeIf { it.length >= 2 }?.let(secrets::add)
+            }
+        }
+        secretValuesCache = secrets.distinct().sortedByDescending { it.length }
+    }
+
+    private fun MacroEntity.toDomain(): MacroEntry = MacroEntry(
+        id = id,
+        name = name,
+        description = description,
+        isSecret = isSecret,
+        hasValue = vault.hasMacroValue(id),
+        updatedAt = updatedAt
+    )
 }

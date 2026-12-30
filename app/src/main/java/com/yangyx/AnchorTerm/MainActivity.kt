@@ -93,6 +93,7 @@ import com.yangyx.AnchorTerm.ui.NavDestination
 import com.yangyx.AnchorTerm.ui.components.AppLockOverlay
 import com.yangyx.AnchorTerm.ui.components.AuthPromptDialog
 import com.yangyx.AnchorTerm.ui.components.HostKeyDialog
+import com.yangyx.AnchorTerm.ui.components.PasswordRetryDialog
 import com.yangyx.AnchorTerm.ui.components.PlaintextRiskDialog
 import com.yangyx.AnchorTerm.ui.components.SessionEditorSheet
 import com.yangyx.AnchorTerm.ui.components.SessionLogsSheet
@@ -233,6 +234,7 @@ private fun MobileTermRoot(
     val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
     val lanServerStatus by viewModel.lanServerStatus.collectAsStateWithLifecycle()
     val isLocked by viewModel.isLocked.collectAsStateWithLifecycle()
+    val macros by viewModel.macros.collectAsStateWithLifecycle()
 
     val linkedDeviceCountByCredential = remember(sessions) {
         sessions.mapNotNull { it.credentialId }.groupingBy { it }.eachCount()
@@ -243,6 +245,7 @@ private fun MobileTermRoot(
     val fileHostKey by viewModel.getFileHostKeyChallenge().collectAsStateWithLifecycle()
     val termAuthPrompt by viewModel.terminalManager.authPromptChallenge.collectAsStateWithLifecycle()
     val fileAuthPrompt by viewModel.getFileAuthChallenge().collectAsStateWithLifecycle()
+    val passwordRetry by viewModel.terminalManager.passwordRetryRequest.collectAsStateWithLifecycle()
     val plaintextPrompt by viewModel.plaintextPromptSession.collectAsStateWithLifecycle()
     val fileBrowserState by viewModel.fileController.browserState.collectAsStateWithLifecycle()
     val keyGenInProgress by viewModel.keyGenInProgress.collectAsStateWithLifecycle()
@@ -259,6 +262,7 @@ private fun MobileTermRoot(
     var editingSession by remember { mutableStateOf<SessionConfig?>(null) }
     var editorIsQuick by remember { mutableStateOf(false) }
     var showShortcutManagerFromEditor by remember { mutableStateOf(false) }
+    var showMacroManagerFromEditor by remember { mutableStateOf(false) }
     var showSessionLogsSheet by remember { mutableStateOf(false) }
     var terminalFullscreen by remember { mutableStateOf(false) }
     val isTerminalFullscreen = terminalFullscreen && currentNav == NavDestination.TERMINAL && tabs.isNotEmpty()
@@ -316,15 +320,23 @@ private fun MobileTermRoot(
     ) {
         if (isLocked) {
             AppLockOverlay(
-                biometricAvailable = viewModel.isBiometricAvailable(),
+                biometricAvailable = viewModel.isDeviceAuthAvailable(),
+                hasPin = viewModel.hasPin(),
                 onRequestBiometric = {
+                    viewModel.setSystemAuthShowing(true)
                     viewModel.getBiometricManager().authenticate(
                         activity = activity,
                         title = biometricTitle,
                         subtitle = biometricSubtitle,
                         negativeButtonText = biometricNeg,
-                        onSuccess = { viewModel.unlockApp() },
-                        onError = { viewModel.showToast(it) }
+                        onSuccess = {
+                            viewModel.setSystemAuthShowing(false)
+                            viewModel.unlockApp()
+                        },
+                        onError = { msg, cancelled ->
+                            viewModel.setSystemAuthShowing(false)
+                            if (!cancelled && msg.isNotBlank()) viewModel.showToast(msg)
+                        }
                     )
                 },
                 onVerifyPin = { pin -> viewModel.verifyPin(pin) }
@@ -439,6 +451,12 @@ private fun MobileTermRoot(
                                 groups = groups,
                                 credentials = credentials,
                                 shortcutProfiles = shortcutProfiles,
+                                macros = macros,
+                                onGetMacroValue = { id -> viewModel.getMacroValue(id) },
+                                onSaveMacro = { entry, newVal, clearVal ->
+                                    viewModel.saveMacro(entry, newVal, clearVal)
+                                },
+                                onDeleteMacro = { id -> viewModel.deleteMacro(id) },
                                 activeTabCount = tabs.size,
                                 viewMode = settings.sessionViewMode,
                                 onToggleViewMode = {
@@ -514,13 +532,7 @@ private fun MobileTermRoot(
                                 onResize = { id, c, r -> viewModel.terminalManager.resizeTab(id, c, r) },
                                 onClearBuffer = { viewModel.terminalManager.clearBuffer(it) },
                                 onToggleLogging = { id ->
-                                    val fileName = viewModel.terminalManager.toggleLogging(id)
-                                    val enabled = viewModel.terminalManager.tabs.value.firstOrNull { it.tabId == id }?.loggingEnabled == true
-                                    viewModel.showToast(
-                                        if (enabled && fileName != null) "Logging ON: $fileName"
-                                        else if (enabled) "Encrypted logging ON"
-                                        else "Logging OFF"
-                                    )
+                                    viewModel.terminalManager.toggleLogging(id)
                                 },
                                 onToggleCtrl = { viewModel.terminalManager.toggleCtrl(it) },
                                 onToggleAlt = { viewModel.terminalManager.toggleAlt(it) },
@@ -551,6 +563,12 @@ private fun MobileTermRoot(
                                 activeKeywordSchemeId = settings.activeKeywordSchemeId,
                                 onSelectKeywordScheme = { viewModel.setActiveKeywordScheme(it) },
                                 onOpenLogs = { showSessionLogsSheet = true },
+                                onUpsertPortForward = { tabId, rule ->
+                                    viewModel.terminalManager.upsertPortForward(tabId, rule)
+                                },
+                                onDeletePortForward = { tabId, ruleId ->
+                                    viewModel.terminalManager.removePortForward(tabId, ruleId)
+                                },
                                 isFullscreen = isTerminalFullscreen,
                                 onToggleFullscreen = { terminalFullscreen = !terminalFullscreen },
                                 onGoToSessions = { viewModel.navigateTo(NavDestination.SESSIONS) }
@@ -609,6 +627,7 @@ private fun MobileTermRoot(
                             NavDestination.SETTINGS -> SettingsScreen(
                                 settings = settings,
                                 hasPin = viewModel.hasPin(),
+                                deviceAuthAvailable = viewModel.isDeviceAuthAvailable(),
                                 notifPermissionGranted = notifGranted,
                                 keywordSchemes = keywordSchemes,
                                 onRequestNotifPermission = {
@@ -621,6 +640,7 @@ private fun MobileTermRoot(
                                 onSaveKeywordScheme = { viewModel.saveKeywordScheme(it) },
                                 onResetKeywordScheme = { viewModel.resetKeywordScheme(it) },
                                 onDeleteKeywordScheme = { viewModel.deleteKeywordScheme(it) },
+                                onSetAppLockEnabled = { viewModel.setAppLockEnabled(it) },
                                 onSetPin = { viewModel.setPin(it) },
                                 onDisableLock = { viewModel.clearPinAndDisableLock() },
                                 onExportDiagnostics = { viewModel.exportDiagnosticsToUri(it) },
@@ -664,7 +684,9 @@ private fun MobileTermRoot(
             isQuickConnect = editorIsQuick,
             groups = groups,
             credentials = credentials,
+            existingSessions = sessions,
             shortcutProfiles = shortcutProfiles,
+            macros = macros,
             sshKeys = sshKeys,
             hasCredentialPassword = { id -> viewModel.hasCredentialPassword(id) },
             linkedDeviceCountByCredential = linkedDeviceCountByCredential,
@@ -677,6 +699,7 @@ private fun MobileTermRoot(
                 viewModel.saveCredentialAndReturn(profile, newPwd, clearPwd)
             },
             onOpenShortcutManager = { showShortcutManagerFromEditor = true },
+            onOpenMacroManager = { showMacroManagerFromEditor = true },
             onDismiss = { editorVisible = false },
             onSubmit = { cfg, pwd ->
                 editorVisible = false
@@ -695,6 +718,19 @@ private fun MobileTermRoot(
             onSaveProfile = { viewModel.saveShortcutProfile(it) },
             onDeleteProfile = { viewModel.deleteShortcutProfile(it) },
             onDismiss = { showShortcutManagerFromEditor = false }
+        )
+    }
+
+    if (showMacroManagerFromEditor) {
+        com.yangyx.AnchorTerm.ui.components.MacroManagerSheet(
+            macros = macros,
+            onGetMacroValue = { id -> viewModel.getMacroValue(id) },
+            onSaveMacro = { entry, newVal, clearVal ->
+                viewModel.saveMacro(entry, newVal, clearVal)
+            },
+            onDeleteMacro = { id -> viewModel.deleteMacro(id) },
+            onCopyPlaceholder = { placeholder -> viewModel.copySensitiveToClipboard("macro_placeholder", placeholder) },
+            onDismiss = { showMacroManagerFromEditor = false }
         )
     }
 
@@ -724,6 +760,16 @@ private fun MobileTermRoot(
             challenge = challenge,
             onSubmit = { viewModel.resolveAuthPrompt(it) },
             onCancel = { viewModel.resolveAuthPrompt(null) }
+        )
+    }
+
+    passwordRetry?.let { req ->
+        PasswordRetryDialog(
+            request = req,
+            onSubmit = { pwd, save ->
+                viewModel.terminalManager.submitRetryPassword(req.tabId, pwd, save)
+            },
+            onCancel = { viewModel.terminalManager.dismissPasswordRetry() }
         )
     }
 

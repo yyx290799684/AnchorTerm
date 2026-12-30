@@ -89,6 +89,9 @@
     <string name="editor_err_host">Enter a valid hostname or IP address.</string>
     <string name="editor_err_port">Port must be between 1 and 65535.</string>
     <string name="editor_err_user">Username is required for this protocol.</string>
+    <string name="session_dup_title">Duplicate Session</string>
+    <string name="session_dup_body">A session with the same name, host, port, and username already exists:\n%1$s (%2$s:%3$d, %4$s)\n\nDo you still want to add it?</string>
+    <string name="session_dup_confirm">Add Anyway</string>
 
     <!-- Terminal -->
     <string name="terminal_empty_title">No Active Terminals</string>
@@ -300,7 +303,8 @@
     <string name="settings_setup_pin">Set / Change PIN</string>
     <string name="settings_flag_secure">Screenshot Protection (FLAG_SECURE)</string>
     <string name="settings_clipboard_clear">Auto-Clear Clipboard</string>
-    <string name="settings_session_logging">Encrypted Session Logging</string>
+    <string name="settings_session_logging">Auto-start Session Logging</string>
+    <string name="settings_session_logging_desc">Automatically record encrypted logs for all sessions (including open tabs)</string>
     <string name="settings_export_diag">Export Redacted Diagnostics</string>
     <string name="settings_clear_logs">Clear Encrypted Logs</string>
     <string name="settings_section_connection">Connections &amp; Notifications</string>
@@ -417,4 +421,86 @@
     <string name="logs_clear_all_title">Clear All Logs?</string>
     <string name="logs_clear_all_body">Permanently delete all encrypted session and diagnostic logs from this device?</string>
     <string name="action_refresh">Refresh</string>
+
+    <!-- Password Retry Prompt -->
+    <string name="pwd_retry_missing_title">Password Required</string>
+    <string name="pwd_retry_wrong_title">Incorrect Password</string>
+    <string name="pwd_retry_missing_body">No password is saved for %1$s. Enter a password to connect.</string>
+    <string name="pwd_retry_wrong_body">Authentication failed for %1$s. Enter a new password to retry.</string>
+    <string name="pwd_retry_save_session">Save password to this session</string>
+    <string name="pwd_retry_save_account">Update password in linked account</string>
+
+    <!-- SSH Port Forwarding -->
+    <string name="pf_title">SSH Port Forwarding</string>
+    <string name="pf_toolbar_cd">Port Forwarding</string>
+    <string name="pf_add">Add</string>
+    <string name="pf_new_title">New Forwarding Rule</string>
+    <string name="pf_edit_title">Edit Forwarding Rule</string>
+    <string name="pf_hint">Supports Local (-L), Remote (-R), and Dynamic SOCKS5 (-D) tunnels over this SSH session.</string>
+    <string name="pf_empty">No port forwarding rules configured.</string>
+    <string name="pf_name_label">Name (optional)</string>
+    <string name="pf_name_hint">e.g. Web Console, SOCKS Proxy</string>
+    <string name="pf_type_local">Local (-L)</string>
+    <string name="pf_type_remote">Remote (-R)</string>
+    <string name="pf_type_dynamic">Dynamic (-D)</string>
+    <string name="pf_desc_local">Forwards a local port on this phone to a target reachable from the SSH server.</string>
+    <string name="pf_desc_remote">Forwards a port on the SSH server to a target reachable from this phone.</string>
+    <string name="pf_desc_dynamic">Starts a local SOCKS5 proxy routing traffic dynamically through the SSH server.</string>
+    <string name="pf_local_bind">Local bind</string>
+    <string name="pf_remote_bind">Remote bind</string>
+    <string name="pf_local_port">Local port</string>
+    <string name="pf_remote_port">Remote port</string>
+    <string name="pf_target_host">Target host</string>
+    <string name="pf_target_port">Target port</string>
+    <string name="pf_count_badge">%1$d rule(s)</string>
+
+    <!-- App Lock Upgrade -->
+    <string name="settings_app_lock_desc">Protects saved passwords, SSH keys, and active sessions using system fingerprint/screen lock.</string>
+    <string name="settings_app_lock_timing">When to require authentication</string>
+    <string name="settings_app_lock_first_launch">First launch only</string>
+    <string name="settings_app_lock_background">Every return from background</string>
+    <string name="settings_setup_pin_optional">Set / Change Backup App PIN (Optional)</string>
+    <string name="lock_use_system_auth">Unlock with Biometrics / Screen Lock</string>
+
+    <!-- Macros -->
+    <string name="macro_manage">Macros</string>
+    <string name="macro_title">Macro Manager</string>
+    <string name="macro_hint">Define reusable placeholders like {PWD} once and reference them across multiple Logon Actions. Secret values are encrypted with Android Keystore and masked in logs.</string>
+    <string name="macro_empty">No macros configured yet. Add a macro like PWD or ENABLE_PWD to reuse across sessions.</string>
+    <string name="macro_add">Add</string>
+    <string name="macro_new_title">New Macro</string>
+    <string name="macro_edit_title">Edit Macro</string>
+    <string name="macro_name_label">Macro name</string>
+    <string name="macro_name_hint">e.g. PWD, ENABLE_PWD (used as {PWD})</string>
+    <string name="macro_name_invalid">Name must be 1–40 chars using A-Z, 0-9, _, ., or -</string>
+    <string name="macro_desc_label">Description (optional)</string>
+    <string name="macro_desc_hint">e.g. Core router password</string>
+    <string name="macro_value_label">Value</string>
+    <string name="macro_value_keep_hint">Leave blank to keep existing value</string>
+    <string name="macro_secret_toggle">Mark as secret (encrypt &amp; mask)</string>
+    <string name="macro_secret_set">Encrypted value set</string>
+    <string name="macro_secret_unset">Value not set</string>
+    <string name="macro_copy_placeholder">Copy placeholder</string>
+    <string name="macro_delete_title">Delete Macro</string>
+    <string name="macro_delete_body">Delete macro {%1$s}? Sessions referencing it will no longer auto-substitute this value.</string>
+
+    <!-- Logon Actions -->
+    <string name="logon_title">Logon Actions</string>
+    <string name="logon_hint">Wait for expected terminal text after connecting, then automatically send a command. Use {MACRO} placeholders like {PWD} to reuse centralized values.</string>
+    <string name="logon_empty">No logon actions configured.</string>
+    <string name="logon_add">Add</string>
+    <string name="logon_new_title">New Logon Action</string>
+    <string name="logon_edit_title">Edit Logon Action</string>
+    <string name="logon_expect_label">Expect</string>
+    <string name="logon_expect_hint">e.g. Password: or &gt;</string>
+    <string name="logon_expect_required">Expect text cannot be empty</string>
+    <string name="logon_send_label">Send</string>
+    <string name="logon_send_hint">e.g. {PWD} or screen-length 0 temporary</string>
+    <string name="logon_insert_macro">Insert macro:</string>
+    <string name="logon_append_enter">Append Enter (\\r)</string>
+    <string name="logon_regex_mode">Use Regex for Expect</string>
+    <string name="logon_hide_in_log">Mask sent text in logs</string>
+    <string name="logon_count_badge">%1$d step(s)</string>
+    <string name="logon_manage_macros">Manage Macros</string>
+    <string name="logon_regex_invalid">Invalid regular expression</string>
 </resources>

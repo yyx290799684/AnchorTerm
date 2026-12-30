@@ -885,4 +885,118 @@ class MobileTermUnitTest {
             logger.formatSessionLogEntry("", "api_key=sk-1234567890")
         )
     }
+
+    @Test
+    fun portForwardRuleFormatsSummariesAndDefaultsEmpty() {
+        val local = com.yangyx.AnchorTerm.model.PortForwardRule(
+            id = "pf1",
+            name = "Web UI",
+            type = com.yangyx.AnchorTerm.model.PortForwardType.LOCAL,
+            bindHost = "127.0.0.1",
+            localPort = 8080,
+            targetHost = "10.0.0.5",
+            targetPort = 80,
+            enabled = true
+        )
+        val remote = com.yangyx.AnchorTerm.model.PortForwardRule(
+            id = "pf2",
+            name = "Reverse",
+            type = com.yangyx.AnchorTerm.model.PortForwardType.REMOTE,
+            bindHost = "0.0.0.0",
+            localPort = 9000,
+            targetHost = "127.0.0.1",
+            targetPort = 3000,
+            enabled = false
+        )
+        val dynamic = com.yangyx.AnchorTerm.model.PortForwardRule(
+            id = "pf3",
+            name = "SOCKS5",
+            type = com.yangyx.AnchorTerm.model.PortForwardType.DYNAMIC,
+            bindHost = "127.0.0.1",
+            localPort = 1080,
+            enabled = true
+        )
+
+        assertTrue(local.summary().contains("-L") && local.summary().contains("8080") && local.summary().contains("10.0.0.5:80"))
+        assertTrue(remote.summary().contains("-R") && remote.summary().contains("9000") && remote.summary().contains("127.0.0.1:3000"))
+        assertTrue(dynamic.summary().contains("-D") && dynamic.summary().contains("1080"))
+        assertTrue(SessionConfig(id = "s", name = "n", host = "h", port = 22).portForwards.isEmpty())
+    }
+
+    @Test
+    fun macroEngineNormalizesValidatesAndResolvesCaseInsensitively() {
+        val engine = com.yangyx.AnchorTerm.model.MacroEngine
+        assertEquals("PWD", engine.normalizeName(" {pwd} "))
+        assertEquals("ENABLE_PWD-1", engine.normalizeName("enable_pwd-1"))
+        assertTrue(engine.isValidName("PWD"))
+        assertTrue(engine.isValidName("{enable.pwd_2}"))
+        assertFalse(engine.isValidName(""))
+        assertFalse(engine.isValidName("has space"))
+        assertFalse(engine.isValidName("bad\$char"))
+
+        val extracted = engine.extractPlaceholders("login {pwd} then {ENABLE} and {PWD} {missing}")
+        assertEquals(listOf("PWD", "ENABLE", "MISSING"), extracted)
+
+        val res = engine.resolve(
+            template = "enable\n{pwd}\n{ENABLE_PWD}\n{UNKNOWN}",
+            values = mapOf("PWD" to "S3cr3t!", "enable_pwd" to "Root#99")
+        )
+        assertEquals("enable\nS3cr3t!\nRoot#99\n{UNKNOWN}", res.text)
+        assertEquals(listOf("PWD", "ENABLE_PWD"), res.usedNames)
+        assertEquals(listOf("UNKNOWN"), res.missingNames)
+    }
+
+    @Test
+    fun logonActionRunnerStripsAnsiAndRunsExpectSendSequentially() {
+        val rules = listOf(
+            com.yangyx.AnchorTerm.model.LogonActionRule(
+                id = "r1",
+                expect = "Password:",
+                send = "{PWD}",
+                appendEnter = true,
+                hideInLog = true
+            ),
+            com.yangyx.AnchorTerm.model.LogonActionRule(
+                id = "r2",
+                expect = """<[A-Za-z0-9-]+>""",
+                send = "screen-length 0 temporary",
+                appendEnter = true,
+                isRegex = true
+            )
+        )
+        val runner = com.yangyx.AnchorTerm.protocol.LogonActionRunner(
+            rules = rules,
+            macroValues = mapOf("PWD" to "UltraSecret42"),
+            secretMacroNames = setOf("PWD")
+        )
+        assertFalse(runner.isDone)
+
+        // ANSI-colored output before Password prompt
+        val t1 = runner.onOutput("\u001b[32mAuth\u001b[0m Pass")
+        assertTrue(t1.isEmpty())
+        val t2 = runner.onOutput("word: ")
+        assertEquals(1, t2.size)
+        assertEquals("UltraSecret42", t2[0].resolvedText)
+        assertTrue(t2[0].hideInLog)
+        assertTrue(t2[0].resolvedSecrets.contains("UltraSecret42"))
+        assertEquals("UltraSecret42\r", String(t2[0].payloadBytes(), Charsets.UTF_8))
+
+        // Next rule matches router prompt via regex
+        val t3 = runner.onOutput("\r\n\u001b[1m<CORE-SW1>\u001b[0m")
+        assertEquals(1, t3.size)
+        assertEquals("screen-length 0 temporary", t3[0].resolvedText)
+        assertTrue(runner.isDone)
+
+        // No further triggers after done
+        assertTrue(runner.onOutput("Password: <CORE-SW1>").isEmpty())
+    }
+
+    @Test
+    fun logRedactorMasksDynamicMacroSecretsLiterally() {
+        val secret = "P@ss[word]*(123)+$"
+        val line = "Sending auth token $secret done"
+        val redacted = com.yangyx.AnchorTerm.security.LogRedactor.redact(line, listOf(secret, "x"))
+        assertEquals("Sending auth token [REDACTED] done", redacted)
+        assertFalse(redacted.contains(secret))
+    }
 }

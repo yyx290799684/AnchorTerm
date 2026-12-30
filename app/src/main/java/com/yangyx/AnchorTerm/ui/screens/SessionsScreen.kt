@@ -28,16 +28,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -93,6 +96,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -103,8 +107,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.res.Configuration
 import com.yangyx.AnchorTerm.R
 import com.yangyx.AnchorTerm.model.CredentialProfile
+import com.yangyx.AnchorTerm.model.MacroEntry
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.model.SessionConfig
 import com.yangyx.AnchorTerm.model.SessionGroup
@@ -115,6 +121,7 @@ import com.yangyx.AnchorTerm.server.LanServerStatus
 import com.yangyx.AnchorTerm.ui.components.GridDragReorderController
 import com.yangyx.AnchorTerm.ui.components.GroupManagerSheet
 import com.yangyx.AnchorTerm.ui.components.LanImportSheet
+import com.yangyx.AnchorTerm.ui.components.MacroManagerSheet
 import com.yangyx.AnchorTerm.ui.components.ShortcutProfileManagerSheet
 import com.yangyx.AnchorTerm.ui.components.longPressVerticalDraggable
 import com.yangyx.AnchorTerm.ui.components.profileDisplayName
@@ -133,6 +140,10 @@ fun SessionsScreen(
     groups: List<SessionGroup>,
     credentials: List<CredentialProfile>,
     shortcutProfiles: List<ShortcutProfile> = emptyList(),
+    macros: List<MacroEntry> = emptyList(),
+    onGetMacroValue: (String) -> String? = { null },
+    onSaveMacro: (MacroEntry, String?, Boolean) -> Unit = { _, _, _ -> },
+    onDeleteMacro: (String) -> Unit = {},
     activeTabCount: Int,
     viewMode: SessionViewMode = SessionViewMode.LIST,
     onToggleViewMode: () -> Unit = {},
@@ -163,10 +174,17 @@ fun SessionsScreen(
     onExportSessions: (android.net.Uri, Boolean, String) -> Unit,
     onImportSessions: (android.net.Uri, String) -> Unit
 ) {
+    // Auto-switch layout by orientation: Portrait -> List, Landscape -> Tile/Grid.
+    // Users can still temporarily override inside the current orientation.
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var viewModeOverride by remember(isLandscape) { mutableStateOf<SessionViewMode?>(null) }
+    val effectiveViewMode = viewModeOverride ?: if (isLandscape) SessionViewMode.GRID else SessionViewMode.LIST
+
     var searchQuery by remember { mutableStateOf("") }
     var selectedGroup by remember { mutableStateOf<String?>(null) }
     var showGroupManager by remember { mutableStateOf(false) }
     var showShortcutManager by remember { mutableStateOf(false) }
+    var showMacroManager by remember { mutableStateOf(false) }
     var showLanImport by remember { mutableStateOf(false) }
     var multiSelectMode by remember { mutableStateOf(false) }
     var reorderMode by remember { mutableStateOf(false) }
@@ -347,17 +365,24 @@ fun SessionsScreen(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
-                                onClick = onToggleViewMode,
+                                onClick = {
+                                    viewModeOverride = if (effectiveViewMode == SessionViewMode.LIST) {
+                                        SessionViewMode.GRID
+                                    } else {
+                                        SessionViewMode.LIST
+                                    }
+                                    onToggleViewMode()
+                                },
                                 modifier = Modifier.testTag("sessions_view_mode_toggle")
                             ) {
                                 Icon(
-                                    imageVector = if (viewMode == SessionViewMode.LIST) {
+                                    imageVector = if (effectiveViewMode == SessionViewMode.LIST) {
                                         Icons.Filled.GridView
                                     } else {
                                         Icons.AutoMirrored.Filled.ViewList
                                     },
                                     contentDescription = stringResource(
-                                        if (viewMode == SessionViewMode.LIST) R.string.view_mode_grid
+                                        if (effectiveViewMode == SessionViewMode.LIST) R.string.view_mode_grid
                                         else R.string.view_mode_list
                                     ),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -505,6 +530,16 @@ fun SessionsScreen(
                                 },
                                 label = { Text(stringResource(R.string.groups_manage)) },
                                 modifier = Modifier.testTag("sessions_manage_groups_button")
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = { showMacroManager = true },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(stringResource(R.string.macro_manage)) },
+                                modifier = Modifier.testTag("sessions_manage_macros_button")
                             )
                         }
                         item {
@@ -743,7 +778,7 @@ fun SessionsScreen(
 
                     val sectionIds = sectionItems.map { it.id }
                     val canDragInSection = reorderMode && sectionItems.size > 1
-                    if (viewMode == SessionViewMode.GRID) {
+                    if (effectiveViewMode == SessionViewMode.GRID) {
                         val rows = sectionItems.chunked(gridColumns)
                         itemsIndexed(
                             items = rows,
@@ -1126,6 +1161,16 @@ fun SessionsScreen(
             onSaveProfile = onSaveShortcutProfile,
             onDeleteProfile = onDeleteShortcutProfile,
             onDismiss = { showShortcutManager = false }
+        )
+    }
+    if (showMacroManager) {
+        MacroManagerSheet(
+            macros = macros,
+            onGetMacroValue = onGetMacroValue,
+            onSaveMacro = onSaveMacro,
+            onDeleteMacro = onDeleteMacro,
+            onCopyPlaceholder = { placeholder -> onCopyText("macro_placeholder", placeholder) },
+            onDismiss = { showMacroManager = false }
         )
     }
     if (showLanImport) {
@@ -1638,120 +1683,106 @@ private fun SessionTileCard(
             )
             .testTag("session_card_${session.id}")
     ) {
+        val accent = protocolColor(session.protocol)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
                     start = 12.dp,
-                    end = if (reorderMode) 12.dp else 2.dp,
-                    top = if (reorderMode) 12.dp else 4.dp,
-                    bottom = if (reorderMode) 4.dp else 12.dp
-                ),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                    end = if (reorderMode) 12.dp else 0.dp,
+                    top = if (reorderMode) 10.dp else 0.dp,
+                    bottom = if (reorderMode) 2.dp else 10.dp
+                )
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (canDrag) {
-                        Icon(
-                            Icons.Filled.DragIndicator,
-                            contentDescription = stringResource(R.string.reorder_drag_handle),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Box(
+                if (canDrag) {
+                    Icon(
+                        Icons.Filled.DragIndicator,
+                        contentDescription = stringResource(R.string.reorder_drag_handle),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(protocolColor(session.protocol).copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (session.protocol.supportsTerminal) Icons.Filled.Terminal else Icons.Filled.FolderOpen,
-                            contentDescription = session.protocol.displayName,
-                            tint = protocolColor(session.protocol),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                            .padding(end = 4.dp)
+                            .size(16.dp)
+                    )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (session.isFavorite) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = "Favorite",
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                    }
-                    ProtocolBadge(session.protocol)
-                    if (multiSelectMode) {
-                        Checkbox(
-                            checked = selected,
-                            onCheckedChange = { onConnect() },
-                            modifier = Modifier.testTag("session_check_${session.id}")
-                        )
-                    } else if (!reorderMode) {
-                        Box {
-                            IconButton(onClick = { menuExpanded = true }) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = "More options",
-                                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = session.name.ifBlank { "${session.host}:${session.port}" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (session.isFavorite) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = stringResource(R.string.sessions_favorites),
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                if (multiSelectMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onConnect() },
+                        modifier = Modifier.testTag("session_check_${session.id}")
+                    )
+                } else if (!reorderMode) {
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                contentDescription = "More options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_connect)) },
+                                leadingIcon = { Icon(Icons.Filled.Terminal, null) },
+                                onClick = { menuExpanded = false; onConnect() }
+                            )
+                            if (session.protocol.supportsFiles) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.sessions_open_files)) },
+                                    leadingIcon = { Icon(Icons.Filled.FolderOpen, null) },
+                                    onClick = { menuExpanded = false; onOpenFiles() }
                                 )
                             }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_connect)) },
-                                    leadingIcon = { Icon(Icons.Filled.Terminal, null) },
-                                    onClick = { menuExpanded = false; onConnect() }
-                                )
-                                if (session.protocol.supportsFiles) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.sessions_open_files)) },
-                                        leadingIcon = { Icon(Icons.Filled.FolderOpen, null) },
-                                        onClick = { menuExpanded = false; onOpenFiles() }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.sessions_favorites)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (session.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                        contentDescription = null,
+                                        tint = if (session.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.sessions_favorites)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (session.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                            contentDescription = null,
-                                            tint = if (session.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    onClick = { menuExpanded = false; onToggleFavorite() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_edit)) },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, null) },
-                                    onClick = { menuExpanded = false; onEdit() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_duplicate)) },
-                                    leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                                    onClick = { menuExpanded = false; onDuplicate() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                                    onClick = { menuExpanded = false; onDelete() }
-                                )
-                            }
+                                },
+                                onClick = { menuExpanded = false; onToggleFavorite() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_edit)) },
+                                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                onClick = { menuExpanded = false; onEdit() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_duplicate)) },
+                                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                                onClick = { menuExpanded = false; onDuplicate() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = { menuExpanded = false; onDelete() }
+                            )
                         }
                     }
                 }
@@ -1760,16 +1791,9 @@ private fun SessionTileCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = if (reorderMode) 0.dp else 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(end = if (reorderMode) 0.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = session.name.ifBlank { "${session.host}:${session.port}" },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
                 Text(
                     text = targetLine,
                     style = MaterialTheme.typography.labelSmall,
@@ -1778,6 +1802,61 @@ private fun SessionTileCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = accent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Text(
+                                text = session.protocol.displayName.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (session.portForwards.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AltRoute,
+                                    contentDescription = stringResource(R.string.pf_title),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "${session.portForwards.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (reorderMode) {

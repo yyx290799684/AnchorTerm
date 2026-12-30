@@ -20,13 +20,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,9 +54,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import com.yangyx.AnchorTerm.R
 import com.yangyx.AnchorTerm.model.AuthPromptChallenge
 import com.yangyx.AnchorTerm.model.HostKeyChallenge
+import com.yangyx.AnchorTerm.model.PasswordPromptReason
+import com.yangyx.AnchorTerm.model.PasswordRetryRequest
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.security.PinVerifyResult
 import com.yangyx.AnchorTerm.ui.theme.JetBrainsMonoFontFamily
@@ -261,13 +268,123 @@ fun AuthPromptDialog(
 }
 
 @Composable
+fun PasswordRetryDialog(
+    request: PasswordRetryRequest,
+    onSubmit: (password: String, savePassword: Boolean) -> Unit,
+    onCancel: () -> Unit
+) {
+    var password by remember(request) { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var savePassword by remember(request) { mutableStateOf(!request.config.isEphemeral) }
+
+    val hostLabel = buildString {
+        if (request.config.username.isNotBlank()) append("${request.config.username}@")
+        append("${request.config.host}:${request.config.port}")
+    }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = if (request.reason == PasswordPromptReason.WRONG_PASSWORD) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = if (request.reason == PasswordPromptReason.WRONG_PASSWORD) {
+                    stringResource(R.string.pwd_retry_wrong_title)
+                } else {
+                    stringResource(R.string.pwd_retry_missing_title)
+                }
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (request.reason == PasswordPromptReason.WRONG_PASSWORD) {
+                        stringResource(R.string.pwd_retry_wrong_body, hostLabel)
+                    } else {
+                        stringResource(R.string.pwd_retry_missing_body, hostLabel)
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.editor_password)) },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = stringResource(R.string.cd_toggle_password)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("pwd_retry_input")
+                )
+                if (!request.config.isEphemeral) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = savePassword,
+                            onCheckedChange = { savePassword = it }
+                        )
+                        Text(
+                            text = if (request.config.credentialId != null) {
+                                stringResource(R.string.pwd_retry_save_account)
+                            } else {
+                                stringResource(R.string.pwd_retry_save_session)
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(password, savePassword) },
+                enabled = password.isNotEmpty(),
+                modifier = Modifier.testTag("pwd_retry_connect_button")
+            ) {
+                Text(stringResource(R.string.action_connect))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
 fun AppLockOverlay(
     biometricAvailable: Boolean,
+    hasPin: Boolean,
     onRequestBiometric: () -> Unit,
     onVerifyPin: (String) -> PinVerifyResult
 ) {
     var pinInput by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var showPinField by remember(biometricAvailable, hasPin) { mutableStateOf(!biometricAvailable && hasPin) }
+    var autoPrompted by remember { mutableStateOf(false) }
+
+    LaunchedEffect(biometricAvailable) {
+        if (biometricAvailable && !autoPrompted) {
+            autoPrompted = true
+            onRequestBiometric()
+        }
+    }
 
     val invalidTemplate = stringResource(R.string.lock_invalid_pin)
     val lockoutTemplate = stringResource(R.string.lock_locked_out)
@@ -313,49 +430,56 @@ fun AppLockOverlay(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
-                OutlinedTextField(
-                    value = pinInput,
-                    onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinInput = it },
-                    label = { Text(stringResource(R.string.lock_use_pin)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.fillMaxWidth().testTag("lock_pin_input")
-                )
-                if (errorText != null) {
-                    Text(
-                        text = errorText.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                Button(
-                    onClick = {
-                        when (val res = onVerifyPin(pinInput)) {
-                            PinVerifyResult.Success -> errorText = null
-                            is PinVerifyResult.Invalid -> {
-                                errorText = String.format(invalidTemplate, res.remainingAttempts)
-                                pinInput = ""
-                            }
-                            is PinVerifyResult.LockedOut -> {
-                                errorText = String.format(lockoutTemplate, res.remainingSeconds)
-                                pinInput = ""
-                            }
-                        }
-                    },
-                    enabled = pinInput.length >= 4,
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lock_unlock_pin_button")
-                ) {
-                    Text(stringResource(R.string.action_confirm))
-                }
                 if (biometricAvailable) {
-                    OutlinedButton(
+                    Button(
                         onClick = onRequestBiometric,
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lock_biometric_button")
                     ) {
                         Icon(Icons.Filled.Fingerprint, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.lock_use_biometric))
+                        Text(stringResource(R.string.lock_use_system_auth))
+                    }
+                }
+                if (hasPin && !showPinField) {
+                    TextButton(onClick = { showPinField = true }) {
+                        Text(stringResource(R.string.lock_use_pin))
+                    }
+                }
+                if (hasPin && showPinField) {
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinInput = it },
+                        label = { Text(stringResource(R.string.lock_use_pin)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth().testTag("lock_pin_input")
+                    )
+                    if (errorText != null) {
+                        Text(
+                            text = errorText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            when (val res = onVerifyPin(pinInput)) {
+                                PinVerifyResult.Success -> errorText = null
+                                is PinVerifyResult.Invalid -> {
+                                    errorText = String.format(invalidTemplate, res.remainingAttempts)
+                                    pinInput = ""
+                                }
+                                is PinVerifyResult.LockedOut -> {
+                                    errorText = String.format(lockoutTemplate, res.remainingSeconds)
+                                    pinInput = ""
+                                }
+                            }
+                        },
+                        enabled = pinInput.length >= 4,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lock_unlock_pin_button")
+                    ) {
+                        Text(stringResource(R.string.action_confirm))
                     }
                 }
             }

@@ -220,18 +220,59 @@ class ExampleRobolectricTest {
       assertTrue(stateBody.contains("Core"))
       assertFalse(stateBody.contains("\"password\""))
 
-      // 3. Single create duplicate (host + username case-insensitive) returns 409 Conflict
+      // 3a. Same host+username but different name is NOT a duplicate
+      val diffNameConn = (URL("http://127.0.0.1:${status.port}/api/sessions").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("X-Access-Pin", status.accessPin)
+        outputStream.use {
+          it.write("""{"name":"Core-Backup","host":"10.0.0.1","port":22,"username":"ADMIN","protocol":"SSH"}""".toByteArray())
+        }
+      }
+      assertEquals(200, diffNameConn.responseCode)
+      diffNameConn.disconnect()
+
+      // 3b. Same name+host+username but different port is NOT a duplicate
+      val diffPortConn = (URL("http://127.0.0.1:${status.port}/api/sessions").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("X-Access-Pin", status.accessPin)
+        outputStream.use {
+          it.write("""{"name":"Core","host":"10.0.0.1","port":2222,"username":"admin","protocol":"SSH"}""".toByteArray())
+        }
+      }
+      assertEquals(200, diffPortConn.responseCode)
+      diffPortConn.disconnect()
+
+      // 3c. All 4 fields matching (name + host + port + username, case-insensitive) returns 409 warning
       val dupConn = (URL("http://127.0.0.1:${status.port}/api/sessions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         doOutput = true
         setRequestProperty("Content-Type", "application/json")
         setRequestProperty("X-Access-Pin", status.accessPin)
         outputStream.use {
-          it.write("""{"host":"10.0.0.1","username":"ADMIN","protocol":"SSH"}""".toByteArray())
+          it.write("""{"name":"core","host":"10.0.0.1","port":22,"username":"ADMIN","protocol":"SSH"}""".toByteArray())
         }
       }
       assertEquals(409, dupConn.responseCode)
+      val dupBody = JSONObject(dupConn.errorStream.bufferedReader().readText())
+      assertTrue(dupBody.getBoolean("duplicate"))
       dupConn.disconnect()
+
+      // 3d. Retrying with allowDuplicate=true succeeds
+      val allowDupConn = (URL("http://127.0.0.1:${status.port}/api/sessions").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("X-Access-Pin", status.accessPin)
+        outputStream.use {
+          it.write("""{"name":"core","host":"10.0.0.1","port":22,"username":"ADMIN","protocol":"SSH","allowDuplicate":true}""".toByteArray())
+        }
+      }
+      assertEquals(200, allowDupConn.responseCode)
+      allowDupConn.disconnect()
 
       // 4. Batch import with defaultCredentialId binds credential and deduplicates
       val impConn = (URL("http://127.0.0.1:${status.port}/api/sessions/import").openConnection() as HttpURLConnection).apply {
@@ -291,7 +332,7 @@ class ExampleRobolectricTest {
       }
       assertEquals(200, delConn.responseCode)
       delConn.disconnect()
-      assertEquals(1, saved.size)
+      assertEquals(4, saved.size)
     } finally {
       server.stop()
       scope.cancel()

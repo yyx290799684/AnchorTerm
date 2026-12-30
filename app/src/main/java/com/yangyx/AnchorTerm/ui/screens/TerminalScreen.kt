@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.WrapText
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -94,6 +95,8 @@ import com.yangyx.AnchorTerm.R
 import com.yangyx.AnchorTerm.model.ConnectionState
 import com.yangyx.AnchorTerm.model.PeerType
 import com.yangyx.AnchorTerm.model.PeerVendor
+import com.yangyx.AnchorTerm.model.PortForwardRule
+import com.yangyx.AnchorTerm.model.PortForwardState
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.model.SessionConfig
 import com.yangyx.AnchorTerm.model.SessionGroup
@@ -109,6 +112,7 @@ import com.yangyx.AnchorTerm.terminal.TerminalImageRenderer
 import com.yangyx.AnchorTerm.terminal.TerminalKeyEncoder
 import com.yangyx.AnchorTerm.terminal.TerminalSelection
 import com.yangyx.AnchorTerm.ui.TerminalTab
+import com.yangyx.AnchorTerm.ui.components.PortForwardSheet
 import com.yangyx.AnchorTerm.ui.components.ShortcutProfileManagerSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -154,6 +158,8 @@ fun TerminalScreen(
     activeKeywordSchemeId: String = "",
     onSelectKeywordScheme: (String) -> Unit = {},
     onOpenLogs: () -> Unit = {},
+    onUpsertPortForward: (String, PortForwardRule) -> Unit = { _, _ -> },
+    onDeletePortForward: (String, String) -> Unit = { _, _ -> },
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     onGoToSessions: () -> Unit
@@ -179,6 +185,7 @@ fun TerminalScreen(
     var highlightMenuExpanded by remember { mutableStateOf(false) }
     var showShortcutManager by remember { mutableStateOf(false) }
     var shortcutManagerInitialTab by remember { mutableIntStateOf(0) }
+    var showPortForwardSheet by remember { mutableStateOf(false) }
     var pendingPasteText by remember { mutableStateOf<String?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf<TerminalSelection?>(null) }
@@ -460,6 +467,23 @@ fun TerminalScreen(
                 if (activeTab.config.protocol == ProtocolType.SSH) {
                     IconButton(onClick = { onOpenFilesForSession(activeTab.config) }) {
                         Icon(Icons.Filled.FolderOpen, contentDescription = stringResource(R.string.sessions_open_files))
+                    }
+                    val hasActiveForward = activeTab.portForwardStatuses.values.any {
+                        it.state == PortForwardState.ACTIVE
+                    }
+                    IconButton(
+                        onClick = { showPortForwardSheet = true },
+                        modifier = Modifier.testTag("term_port_forward")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AltRoute,
+                            contentDescription = stringResource(R.string.pf_toolbar_cd),
+                            tint = if (hasActiveForward) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                     }
                 }
                 IconButton(onClick = { onReconnect(activeTab.tabId) }, modifier = Modifier.testTag("term_reconnect")) {
@@ -1075,6 +1099,18 @@ fun TerminalScreen(
                 }
             }
         }
+    }
+
+    if (showPortForwardSheet && activeTab.config.protocol == ProtocolType.SSH) {
+        PortForwardSheet(
+            title = stringResource(R.string.pf_title),
+            rules = activeTab.config.portForwards,
+            statuses = activeTab.portForwardStatuses,
+            isLiveSession = true,
+            onUpsertRule = { rule -> onUpsertPortForward(activeTab.tabId, rule) },
+            onDeleteRule = { ruleId -> onDeletePortForward(activeTab.tabId, ruleId) },
+            onDismiss = { showPortForwardSheet = false }
+        )
     }
 
     if (showShortcutManager) {

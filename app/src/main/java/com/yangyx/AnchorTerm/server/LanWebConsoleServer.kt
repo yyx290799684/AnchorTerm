@@ -2,6 +2,9 @@ package com.yangyx.AnchorTerm.server
 
 import com.yangyx.AnchorTerm.model.AuthType
 import com.yangyx.AnchorTerm.model.CredentialProfile
+import com.yangyx.AnchorTerm.model.LogonActionRule
+import com.yangyx.AnchorTerm.model.MacroEngine
+import com.yangyx.AnchorTerm.model.MacroEntry
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.model.SessionConfig
 import com.yangyx.AnchorTerm.model.SessionGroup
@@ -102,6 +105,11 @@ interface LanConsoleDelegate {
     suspend fun currentSessionLogs(): List<SessionLogEntry> = emptyList()
     suspend fun readSessionLogText(fileName: String): String = ""
     suspend fun deleteSessionLogFile(fileName: String): Boolean = false
+    suspend fun currentMacros(): List<MacroEntry> = emptyList()
+    suspend fun saveMacro(entry: MacroEntry, newValue: String?, clearValue: Boolean = false): Result<MacroEntry> =
+        Result.failure(UnsupportedOperationException("Not supported"))
+    suspend fun deleteMacro(id: String) {}
+    suspend fun getMacroValue(id: String): String? = null
 }
 
 /**
@@ -342,23 +350,48 @@ class LanWebConsoleServer(
                     val credentials = delegate.currentCredentials()
                     val existingSessions = delegate.currentSessions()
                     val rawDraft = parseSingleSessionJson(obj)
-                    val resolvedDraft = applyCredentialBinding(rawDraft, credentials, fallbackCredentialId = null)
-
-                    // Uniqueness check: (host, effective username), excluding self when editing.
-                    val incomingKey = sessionUniqueKey(
-                        resolvedDraft.config.host,
-                        effectiveUsername(resolvedDraft.config, credentials)
-                    )
-                    val conflict = existingSessions.firstOrNull { existing ->
-                        existing.id != resolvedDraft.config.id &&
-                            sessionUniqueKey(existing.host, effectiveUsername(existing, credentials)) == incomingKey
+                    val existingMatch = existingSessions.firstOrNull { it.id == rawDraft.config.id }
+                    val mergedConfig = if (existingMatch != null) {
+                        rawDraft.config.copy(
+                            sortOrder = existingMatch.sortOrder,
+                            isFavorite = if (obj.has("isFavorite")) rawDraft.config.isFavorite else existingMatch.isFavorite,
+                            lastConnectedAt = existingMatch.lastConnectedAt,
+                            plaintextRiskAckAt = existingMatch.plaintextRiskAckAt,
+                            portForwards = existingMatch.portForwards,
+                            logonActions = if (obj.has("logonActions")) rawDraft.config.logonActions else existingMatch.logonActions
+                        )
+                    } else {
+                        rawDraft.config
                     }
-                    if (conflict != null) {
-                        val userText = effectiveUsername(resolvedDraft.config, credentials).ifBlank { "空用户" }
-                        sendJsonError(
+                    val resolvedDraft = applyCredentialBinding(
+                        rawDraft.copy(config = mergedConfig),
+                        credentials,
+                        fallbackCredentialId = null
+                    )
+
+                    // Warn-only duplicate check: (name, host, port, effective username), excluding self when editing.
+                    val allowDuplicate = obj.optBoolean("allowDuplicate", false)
+                    val conflict = SessionConfig.findDuplicate(
+                        candidate = resolvedDraft.config,
+                        existingSessions = existingSessions,
+                        credentials = credentials
+                    )
+                    if (conflict != null && !allowDuplicate) {
+                        val userText = SessionConfig.effectiveUsername(resolvedDraft.config, credentials).ifBlank { "空用户" }
+                        val nameText = resolvedDraft.config.name.ifBlank { "(未命名)" }
+                        val dupJson = JSONObject().apply {
+                            put("ok", false)
+                            put("duplicate", true)
+                            put(
+                                "error",
+                                "已存在会话名、IP、端口和用户名完全相同的会话：$nameText（${resolvedDraft.config.host}:${resolvedDraft.config.port}，用户：$userText）"
+                            )
+                        }
+                        sendResponse(
                             output,
                             409,
-                            "已存在相同 IP/主机和用户名的会话：${resolvedDraft.config.host} ($userText)"
+                            "application/json; charset=utf-8",
+                            dupJson.toString().toByteArray(Charsets.UTF_8)
                         )
                         return
                     }
@@ -702,6 +735,65 @@ class LanWebConsoleServer(
                     recordActivity("Deleted log $name")
                     sendResponse(output, 200, "application/json; charset=utf-8", buildOkJson("Deleted").toString().toByteArray(Charsets.UTF_8))
                 }
+                method == "POST" && path == "/api/macros" -> {
+                    val obj = JSONObject(body)
+                    val id = obj.optString("id", "").trim().ifEmpty { UUID.randomUUID().toString() }
+                    val rawName = obj.optString("name", "")
+                    val normalizedName = MacroEngine.normalizeName(rawName)
+                    if (!MacroEngine.isValidName(normalizedName)) {
+                        sendJsonError(output, 400, "宏名称须为 1–40 位字母、数字、_、. 或 -")
+                        return
+                    }
+                    val description = obj.optString("description", "").trim()
+                    val isSecret = obj.optBoolean("isSecret", true)
+                    val clearValue = obj.optBoolean("clearValue", false)
+                    val hasValueField = obj.has("value") && !obj.isNull("value")
+                    val submittedValue = if (hasValueField) obj.optString("value", "") else null
+                    // Keep existing secret value when leaving input blank on edit.
+                    val existing = delegate.currentMacros().firstOrNull { it.id == id }
+                    if (existing != null && existing.isSecret && !isSecret && existing.hasValue && submittedValue.isNullOrEmpty() && !clearValue) {
+                        sendJsonError(output, 400, "将敏感宏改为普通宏时请重新输入宏值")
+                        return
+                    }
+                    val valueToSave = when {
+                        clearValue -> null
+                        submittedValue.isNullOrEmpty() && existing != null -> null
+                        else -> submittedValue
+                    }
+                    val entry = MacroEntry(
+                        id = id,
+                        name = normalizedName,
+                        description = description,
+                        isSecret = isSecret,
+                        hasValue = existing?.hasValue == true || !valueToSave.isNullOrEmpty(),
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    delegate.saveMacro(entry, valueToSave, clearValue).fold(
+                        onSuccess = { saved ->
+                            recordActivity("Saved macro {${saved.name}}")
+                            sendResponse(
+                                output,
+                                200,
+                                "application/json; charset=utf-8",
+                                buildOkJson("Saved").toString().toByteArray(Charsets.UTF_8)
+                            )
+                        },
+                        onFailure = { err ->
+                            val code = if (err.message?.contains("already exists", ignoreCase = true) == true) 409 else 400
+                            sendJsonError(output, code, err.message ?: "Failed to save macro")
+                        }
+                    )
+                }
+                method == "DELETE" && path.startsWith("/api/macros/") -> {
+                    val id = URLDecoder.decode(path.removePrefix("/api/macros/"), "UTF-8").trim()
+                    if (id.isEmpty()) {
+                        sendJsonError(output, 400, "Missing macro id")
+                        return
+                    }
+                    delegate.deleteMacro(id)
+                    recordActivity("Deleted macro")
+                    sendResponse(output, 200, "application/json; charset=utf-8", buildOkJson("Deleted").toString().toByteArray(Charsets.UTF_8))
+                }
                 else -> sendJsonError(output, 404, "Unknown API endpoint")
             }
         } catch (ce: CancellationException) {
@@ -804,6 +896,7 @@ class LanWebConsoleServer(
                     put("shortcutProfileId", s.shortcutProfileId ?: JSONObject.NULL)
                     put("notes", s.notes)
                     put("isFavorite", s.isFavorite)
+                    put("logonActions", encodeLogonActionsJson(s.logonActions))
                 }
             )
         }
@@ -890,6 +983,26 @@ class LanWebConsoleServer(
             )
         }
 
+        val macrosArr = JSONArray()
+        delegate.currentMacros().forEach { m ->
+            // Security: NEVER return plaintext secret macro values over HTTP.
+            val plainVal = if (!m.isSecret && m.hasValue) {
+                delegate.getMacroValue(m.id).orEmpty()
+            } else {
+                ""
+            }
+            macrosArr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("name", m.name)
+                    put("description", m.description)
+                    put("isSecret", m.isSecret)
+                    put("hasValue", m.hasValue)
+                    put("value", plainVal)
+                }
+            )
+        }
+
         return JSONObject().apply {
             put("sessions", sessionsArr)
             put("groups", groupsArr)
@@ -897,6 +1010,7 @@ class LanWebConsoleServer(
             put("shortcutSchemes", schemesArr)
             put("keySets", keySetsArr)
             put("phraseSets", phraseSetsArr)
+            put("macros", macrosArr)
             put("terminalThemes", themesArr)
             put("keywordSchemes", kwArr)
             put("activeTerminalThemeId", delegate.currentTerminalThemeId())
@@ -989,6 +1103,7 @@ class LanWebConsoleServer(
                     put("credentialLabel", linked?.label ?: JSONObject.NULL)
                     put("notes", s.notes)
                     put("shortcutProfileId", s.shortcutProfileId ?: JSONObject.NULL)
+                    put("logonActions", encodeLogonActionsJson(s.logonActions))
                 }
             )
         }
@@ -1145,14 +1260,12 @@ class LanWebConsoleServer(
             return diff == 0
         }
 
-        /** Canonical uniqueness key combining normalized host/IP and username. */
-        fun sessionUniqueKey(host: String, username: String): String =
-            "${host.trim().lowercase()}\u0000${username.trim().lowercase()}"
+        /** Canonical uniqueness key combining normalized name, host/IP, port, and username. */
+        fun sessionUniqueKey(name: String, host: String, port: Int, username: String): String =
+            SessionConfig.duplicateKey(name, host, port, username)
 
-        fun effectiveUsername(config: SessionConfig, credentials: List<CredentialProfile>): String {
-            val linked = config.credentialId?.let { id -> credentials.firstOrNull { it.id == id } }
-            return (linked?.username ?: config.username).trim()
-        }
+        fun effectiveUsername(config: SessionConfig, credentials: List<CredentialProfile>): String =
+            SessionConfig.effectiveUsername(config, credentials)
 
         fun applyCredentialBinding(
             draft: LanSessionDraft,
@@ -1183,7 +1296,7 @@ class LanWebConsoleServer(
         }
 
         /**
-         * Resolves credential bindings and removes duplicates based on (host, effective username)
+         * Resolves credential bindings and removes duplicates based on (name, host, port, effective username)
          * against both existing sessions and earlier entries within the same batch.
          */
         fun deduplicateDrafts(
@@ -1194,16 +1307,29 @@ class LanWebConsoleServer(
         ): Pair<List<LanSessionDraft>, List<String>> {
             val seenKeys = mutableSetOf<String>()
             existingSessions.forEach { existing ->
-                seenKeys.add(sessionUniqueKey(existing.host, effectiveUsername(existing, credentials)))
+                seenKeys.add(
+                    sessionUniqueKey(
+                        existing.name,
+                        existing.host,
+                        existing.port,
+                        effectiveUsername(existing, credentials)
+                    )
+                )
             }
             val accepted = mutableListOf<LanSessionDraft>()
             val skipped = mutableListOf<String>()
             drafts.forEach { raw ->
                 val resolved = applyCredentialBinding(raw, credentials, defaultCredentialId)
                 val effUser = effectiveUsername(resolved.config, credentials)
-                val key = sessionUniqueKey(resolved.config.host, effUser)
+                val key = sessionUniqueKey(
+                    resolved.config.name,
+                    resolved.config.host,
+                    resolved.config.port,
+                    effUser
+                )
                 if (!seenKeys.add(key)) {
-                    skipped.add("${resolved.config.host} (${effUser.ifBlank { "空用户" }})")
+                    val labelName = resolved.config.name.ifBlank { "(未命名)" }
+                    skipped.add("$labelName (${resolved.config.host}:${resolved.config.port}, ${effUser.ifBlank { "空用户" }})")
                 } else {
                     accepted.add(resolved)
                 }
@@ -1271,9 +1397,52 @@ class LanWebConsoleServer(
                 credentialId = credentialId,
                 shortcutProfileId = shortcutProfileId,
                 notes = obj.optString("notes", "").trim(),
-                isFavorite = obj.optBoolean("isFavorite", false)
+                isFavorite = obj.optBoolean("isFavorite", false),
+                logonActions = parseLogonActionsJson(obj.optJSONArray("logonActions"))
             )
             return LanSessionDraft(cfg, password, credentialLabelHint = credentialLabel)
+        }
+
+        private fun encodeLogonActionsJson(rules: List<LogonActionRule>): JSONArray {
+            val arr = JSONArray()
+            rules.forEach { r ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", r.id)
+                        put("expect", r.expect)
+                        put("send", r.send)
+                        put("appendEnter", r.appendEnter)
+                        put("isRegex", r.isRegex)
+                        put("hideInLog", r.hideInLog)
+                        put("enabled", r.enabled)
+                    }
+                )
+            }
+            return arr
+        }
+
+        private fun parseLogonActionsJson(arr: JSONArray?): List<LogonActionRule> {
+            if (arr == null) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val expect = obj.optString("expect", "")
+                    if (expect.isEmpty()) continue
+                    val isRegex = obj.optBoolean("isRegex", false)
+                    if (isRegex && runCatching { Regex(expect) }.isFailure) continue
+                    add(
+                        LogonActionRule(
+                            id = obj.optString("id", "").trim().ifEmpty { UUID.randomUUID().toString() },
+                            expect = expect,
+                            send = obj.optString("send", ""),
+                            appendEnter = obj.optBoolean("appendEnter", true),
+                            isRegex = isRegex,
+                            hideInLog = obj.optBoolean("hideInLog", false),
+                            enabled = obj.optBoolean("enabled", true)
+                        )
+                    )
+                }
+            }
         }
 
         fun parseBatchImportWithDefaults(rawBody: String): Pair<List<LanSessionDraft>, String?> {

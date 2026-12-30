@@ -2,13 +2,21 @@ package com.yangyx.AnchorTerm.ui
 
 import com.yangyx.AnchorTerm.data.SecurityRepository
 import com.yangyx.AnchorTerm.model.AuthPromptChallenge
+import com.yangyx.AnchorTerm.model.AuthType
 import com.yangyx.AnchorTerm.model.ConnectionState
+import com.yangyx.AnchorTerm.model.ErrorCode
 import com.yangyx.AnchorTerm.model.HostKeyChallenge
+import com.yangyx.AnchorTerm.model.PasswordPromptReason
+import com.yangyx.AnchorTerm.model.PasswordRetryRequest
 import com.yangyx.AnchorTerm.model.PeerInfo
 import com.yangyx.AnchorTerm.model.PeerType
+import com.yangyx.AnchorTerm.model.PortForwardRule
+import com.yangyx.AnchorTerm.model.PortForwardStatus
 import com.yangyx.AnchorTerm.model.ProtocolError
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.model.SessionConfig
+import com.yangyx.AnchorTerm.protocol.LogonActionRunner
+import com.yangyx.AnchorTerm.protocol.MacroSnapshot
 import com.yangyx.AnchorTerm.protocol.PeerDetector
 import com.yangyx.AnchorTerm.protocol.ProtocolErrorMapper
 import com.yangyx.AnchorTerm.protocol.SessionCredentials
@@ -23,6 +31,7 @@ import com.yangyx.AnchorTerm.terminal.TerminalSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,7 +58,8 @@ data class TerminalTab(
     val wordWrap: Boolean = true,
     val connectedAtMs: Long = 0L,
     val snapshotVersion: Int = 0,
-    val snapshot: TerminalSnapshot
+    val snapshot: TerminalSnapshot,
+    val portForwardStatuses: Map<String, PortForwardStatus> = emptyMap()
 ) {
     fun effectivePeerType(): PeerType = peerTypeOverride ?: peerInfo.type
 }
@@ -61,11 +71,15 @@ class TerminalSessionManager(
     private val onActiveCountChanged: (Int) -> Unit,
     private val onConnectionLostNotify: (String, String) -> Unit,
     private val resolveCredentials: ((SessionConfig) -> Pair<SessionConfig, SessionCredentials>)? = null,
-    private val onAutoNameDetected: ((sessionId: String, sysname: String) -> Unit)? = null
+    private val onAutoNameDetected: ((sessionId: String, sysname: String) -> Unit)? = null,
+    private val onPasswordUpdated: ((config: SessionConfig, newPassword: String) -> Unit)? = null,
+    private val onPortForwardsChanged: ((sessionId: String, rules: List<PortForwardRule>) -> Unit)? = null,
+    private val resolveMacroSnapshot: (suspend () -> MacroSnapshot)? = null
 ) {
     private val emulators = mutableMapOf<String, TerminalEmulator>()
     private val connections = mutableMapOf<String, TerminalConnection>()
     private val savedCredentials = mutableMapOf<String, SessionCredentials>()
+    private val logonRunners = java.util.concurrent.ConcurrentHashMap<String, LogonActionRunner>()
 
     private val _tabs = MutableStateFlow<List<TerminalTab>>(emptyList())
     val tabs: StateFlow<List<TerminalTab>> = _tabs.asStateFlow()
@@ -80,6 +94,9 @@ class TerminalSessionManager(
     private val _authPromptChallenge = MutableStateFlow<AuthPromptChallenge?>(null)
     val authPromptChallenge: StateFlow<AuthPromptChallenge?> = _authPromptChallenge.asStateFlow()
     private var authPromptDeferred: CompletableDeferred<List<String>?>? = null
+
+    private val _passwordRetryRequest = MutableStateFlow<PasswordRetryRequest?>(null)
+    val passwordRetryRequest: StateFlow<PasswordRetryRequest?> = _passwordRetryRequest.asStateFlow()
 
     fun openTab(
         config: SessionConfig,
@@ -161,6 +178,7 @@ class TerminalSessionManager(
         connections.remove(tabId)?.disconnect()
         emulators.remove(tabId)
         savedCredentials.remove(tabId)
+        logonRunners.remove(tabId)
         _tabs.update { list -> list.filterNot { it.tabId == tabId } }
         if (_activeTabId.value == tabId) {
             _activeTabId.value = _tabs.value.lastOrNull()?.tabId
@@ -211,6 +229,24 @@ class TerminalSessionManager(
             sessionLogger.stopSessionLog(tabId)
         }
         return createdFileName
+    }
+
+    fun enableLoggingForAllTabs() {
+        val toStart = mutableListOf<Pair<String, String>>()
+        _tabs.update { list ->
+            list.map { cur ->
+                if (!cur.loggingEnabled) {
+                    val label = cur.config.name.ifBlank { cur.config.host }
+                    toStart += cur.tabId to label
+                    cur.copy(loggingEnabled = true)
+                } else {
+                    cur
+                }
+            }
+        }
+        toStart.forEach { (tabId, label) ->
+            sessionLogger.startNewSessionLog(tabId, label)
+        }
     }
 
     fun toggleCtrl(tabId: String) {
@@ -311,10 +347,94 @@ class TerminalSessionManager(
         deferred?.complete(responses)
     }
 
+    fun submitRetryPassword(tabId: String, newPassword: String, savePassword: Boolean) {
+        val req = _passwordRetryRequest.value
+        _passwordRetryRequest.value = null
+        val tab = _tabs.value.firstOrNull { it.tabId == tabId } ?: return
+        val existingCreds = savedCredentials[tabId] ?: SessionCredentials()
+        savedCredentials[tabId] = existingCreds.copy(password = newPassword)
+        if (savePassword && !tab.config.isEphemeral && newPassword.isNotEmpty()) {
+            onPasswordUpdated?.invoke(tab.config, newPassword)
+        }
+        val targetCfg = req?.config ?: tab.config
+        connections.remove(tabId)?.disconnect()
+        updateTab(tabId) {
+            it.copy(
+                config = targetCfg,
+                state = ConnectionState.CONNECTING,
+                error = null,
+                statusMessage = ""
+            )
+        }
+        connectTab(tabId)
+        emitActiveCount()
+    }
+
+    fun dismissPasswordRetry() {
+        val req = _passwordRetryRequest.value ?: return
+        _passwordRetryRequest.value = null
+        updateTab(req.tabId) { cur ->
+            if (cur.state == ConnectionState.AWAITING_AUTH_INPUT) {
+                cur.copy(state = ConnectionState.DISCONNECTED, statusMessage = "Password entry cancelled")
+            } else cur
+        }
+        emitActiveCount()
+    }
+
+    fun upsertPortForward(tabId: String, rule: PortForwardRule) {
+        var updatedRules: List<PortForwardRule> = emptyList()
+        var sessionConfig: SessionConfig? = null
+        updateTab(tabId) { cur ->
+            val list = cur.config.portForwards.toMutableList()
+            val idx = list.indexOfFirst { it.id == rule.id }
+            if (idx >= 0) list[idx] = rule else list.add(rule)
+            updatedRules = list.toList()
+            sessionConfig = cur.config
+            cur.copy(config = cur.config.copy(portForwards = updatedRules))
+        }
+        val cfg = sessionConfig
+        if (cfg != null && !cfg.isEphemeral) {
+            onPortForwardsChanged?.invoke(cfg.id, updatedRules)
+        }
+        (connections[tabId] as? SshTerminalConnection)?.applyPortForward(rule)
+    }
+
+    fun removePortForward(tabId: String, ruleId: String) {
+        var updatedRules: List<PortForwardRule> = emptyList()
+        var sessionConfig: SessionConfig? = null
+        updateTab(tabId) { cur ->
+            updatedRules = cur.config.portForwards.filterNot { it.id == ruleId }
+            sessionConfig = cur.config
+            cur.copy(
+                config = cur.config.copy(portForwards = updatedRules),
+                portForwardStatuses = cur.portForwardStatuses - ruleId
+            )
+        }
+        val cfg = sessionConfig
+        if (cfg != null && !cfg.isEphemeral) {
+            onPortForwardsChanged?.invoke(cfg.id, updatedRules)
+        }
+        (connections[tabId] as? SshTerminalConnection)?.removePortForward(ruleId)
+    }
+
     private fun connectTab(tabId: String) {
         val tab = _tabs.value.firstOrNull { it.tabId == tabId } ?: return
         val emulator = emulators[tabId] ?: return
         val credentials = savedCredentials[tabId] ?: SessionCredentials()
+
+        // If password auth is selected and no password is available yet, prompt immediately before failing.
+        if (tab.config.protocol == ProtocolType.SSH &&
+            tab.config.authType == AuthType.PASSWORD &&
+            credentials.password.isNullOrEmpty()
+        ) {
+            updateTab(tabId) { it.copy(state = ConnectionState.AWAITING_AUTH_INPUT, statusMessage = "Password required") }
+            _passwordRetryRequest.value = PasswordRetryRequest(
+                tabId = tabId,
+                config = tab.config,
+                reason = PasswordPromptReason.MISSING
+            )
+            return
+        }
 
         val banner = "\u001b[36m[AnchorTerm]\u001b[0m Connecting to \u001b[1m${tab.config.host}:${tab.config.port}\u001b[0m (${tab.config.protocol.displayName})...\r\n"
         emulator.writeText(banner)
@@ -327,6 +447,29 @@ class TerminalSessionManager(
 
             override fun onOutput(bytes: ByteArray, length: Int) {
                 emulator.write(bytes, length)
+                val runner = logonRunners[tabId]
+                if (runner != null && !runner.isDone && length > 0) {
+                    val decoded = runCatching {
+                        String(bytes, 0, length, Charsets.UTF_8)
+                    }.getOrDefault("")
+                    val triggers = runner.onOutput(decoded)
+                    if (triggers.isNotEmpty()) {
+                        scope.launch(Dispatchers.IO) {
+                            triggers.forEach { trigger ->
+                                trigger.resolvedSecrets.forEach { secret ->
+                                    sessionLogger.registerTransientSecret(tabId, secret)
+                                }
+                                if (trigger.missingMacros.isNotEmpty()) {
+                                    sessionLogger.appendDiagnostic(
+                                        "LogonAction missing macro(s) on ${tab.config.host}: ${trigger.missingMacros.joinToString()}"
+                                    )
+                                }
+                                delay(120L)
+                                connections[tabId]?.sendInput(trigger.payloadBytes())
+                            }
+                        }
+                    }
+                }
                 val currentTab = _tabs.value.firstOrNull { it.tabId == tabId }
                 if (currentTab != null && (
                         currentTab.peerInfo.type == PeerType.UNKNOWN ||
@@ -401,6 +544,18 @@ class TerminalSessionManager(
                 }
                 refreshSnapshot(tabId)
                 emitActiveCount()
+                if (error.code == ErrorCode.AUTH_FAILED &&
+                    tab.config.protocol == ProtocolType.SSH &&
+                    tab.config.authType == AuthType.PASSWORD &&
+                    !error.message.contains("auth cancel", ignoreCase = true)
+                ) {
+                    _passwordRetryRequest.value = PasswordRetryRequest(
+                        tabId = tabId,
+                        config = tab.config,
+                        reason = PasswordPromptReason.WRONG_PASSWORD,
+                        detailMessage = error.message
+                    )
+                }
             }
 
             override suspend fun onHostKeyChallenge(challenge: HostKeyChallenge): Boolean {
@@ -423,11 +578,33 @@ class TerminalSessionManager(
 
         val connection: TerminalConnection = when (tab.config.protocol) {
             ProtocolType.TELNET -> TelnetTerminalConnection(tabId, tab.config, callbacks)
-            else -> SshTerminalConnection(tabId, tab.config, credentials, securityRepository, callbacks)
+            else -> SshTerminalConnection(
+                tabId = tabId,
+                config = tab.config,
+                credentials = credentials,
+                securityRepository = securityRepository,
+                callbacks = callbacks,
+                onForwardStatusesChanged = { statuses ->
+                    updateTab(tabId) { it.copy(portForwardStatuses = statuses) }
+                }
+            )
         }
         connections[tabId] = connection
 
+        val activeLogonRules = tab.config.logonActions.filter { it.enabled && it.expect.isNotEmpty() }
+        if (activeLogonRules.isEmpty()) {
+            logonRunners.remove(tabId)
+        }
+
         scope.launch(Dispatchers.IO) {
+            if (activeLogonRules.isNotEmpty()) {
+                val snap = runCatching { resolveMacroSnapshot?.invoke() }.getOrNull() ?: MacroSnapshot()
+                logonRunners[tabId] = LogonActionRunner(
+                    rules = activeLogonRules,
+                    macroValues = snap.values,
+                    secretMacroNames = snap.secretNames
+                )
+            }
             try {
                 connection.connect(emulator.cols, emulator.rows)
             } catch (ce: kotlinx.coroutines.CancellationException) {

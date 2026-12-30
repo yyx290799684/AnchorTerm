@@ -75,6 +75,22 @@ class SecretVault(
             .apply()
     }
 
+    fun saveMacroValue(macroId: String, value: String) {
+        if (value.isEmpty()) {
+            removeMacroValue(macroId)
+            return
+        }
+        putEncrypted("macro_val_$macroId", value)
+    }
+
+    fun getMacroValue(macroId: String): String? = getDecrypted("macro_val_$macroId")
+
+    fun hasMacroValue(macroId: String): Boolean = prefs.contains("macro_val_$macroId")
+
+    fun removeMacroValue(macroId: String) {
+        prefs.edit().remove("macro_val_$macroId").apply()
+    }
+
     fun setPin(pin: String) {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val hash = hashPin(pin, salt)

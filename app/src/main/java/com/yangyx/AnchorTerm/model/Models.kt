@@ -568,6 +568,97 @@ data class SessionGroup(
     val createdAt: Long = 0L
 )
 
+enum class AppLockMode {
+    FIRST_LAUNCH,
+    ON_BACKGROUND
+}
+
+enum class PortForwardType(val flag: String, val label: String) {
+    LOCAL("-L", "Local (-L)"),
+    REMOTE("-R", "Remote (-R)"),
+    DYNAMIC("-D", "Dynamic (-D)")
+}
+
+data class PortForwardRule(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String = "",
+    val type: PortForwardType = PortForwardType.LOCAL,
+    val bindHost: String = "127.0.0.1",
+    val localPort: Int = 8080,
+    val targetHost: String = "127.0.0.1",
+    val targetPort: Int = 80,
+    val enabled: Boolean = true
+) {
+    fun summary(): String = when (type) {
+        PortForwardType.LOCAL -> "-L $bindHost:$localPort → $targetHost:$targetPort"
+        PortForwardType.REMOTE -> "-R $localPort → $targetHost:$targetPort"
+        PortForwardType.DYNAMIC -> "-D $bindHost:$localPort (SOCKS5)"
+    }
+}
+
+enum class PortForwardState {
+    ACTIVE,
+    STOPPED,
+    ERROR
+}
+
+data class PortForwardStatus(
+    val ruleId: String,
+    val state: PortForwardState,
+    val message: String = ""
+)
+
+object PortForwardCodec {
+    fun encode(rules: List<PortForwardRule>): String {
+        val arr = org.json.JSONArray()
+        rules.forEach { r ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", r.id)
+                    put("name", r.name)
+                    put("type", r.type.name)
+                    put("bindHost", r.bindHost)
+                    put("localPort", r.localPort)
+                    put("targetHost", r.targetHost)
+                    put("targetPort", r.targetPort)
+                    put("enabled", r.enabled)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decode(raw: String?): List<PortForwardRule> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val type = runCatching {
+                        PortForwardType.valueOf(obj.optString("type", PortForwardType.LOCAL.name))
+                    }.getOrDefault(PortForwardType.LOCAL)
+                    val localPort = obj.optInt("localPort", 0)
+                    if (localPort !in 1..65535) continue
+                    val targetPort = obj.optInt("targetPort", 80).coerceIn(1, 65535)
+                    add(
+                        PortForwardRule(
+                            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            name = obj.optString("name"),
+                            type = type,
+                            bindHost = obj.optString("bindHost").ifBlank { "127.0.0.1" },
+                            localPort = localPort,
+                            targetHost = obj.optString("targetHost").ifBlank { "127.0.0.1" },
+                            targetPort = targetPort,
+                            enabled = obj.optBoolean("enabled", true)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}
+
 data class SessionConfig(
     val id: String,
     val name: String,
@@ -590,7 +681,169 @@ data class SessionConfig(
     val lastConnectedAt: Long = 0L,
     val plaintextRiskAckAt: Long = 0L,
     val notes: String = "",
-    val isEphemeral: Boolean = false
+    val isEphemeral: Boolean = false,
+    val portForwards: List<PortForwardRule> = emptyList(),
+    val logonActions: List<LogonActionRule> = emptyList()
+) {
+    companion object {
+        /** Canonical duplicate key requiring session name, host/IP, port, and username to all match. */
+        fun duplicateKey(name: String, host: String, port: Int, username: String): String =
+            "${name.trim().lowercase()}\u0000${host.trim().lowercase()}\u0000$port\u0000${username.trim().lowercase()}"
+
+        fun effectiveUsername(config: SessionConfig, credentials: List<CredentialProfile>): String {
+            val linked = config.credentialId?.let { id -> credentials.firstOrNull { it.id == id } }
+            return (linked?.username ?: config.username).trim()
+        }
+
+        fun findDuplicate(
+            candidate: SessionConfig,
+            existingSessions: List<SessionConfig>,
+            credentials: List<CredentialProfile>
+        ): SessionConfig? {
+            val key = duplicateKey(
+                candidate.name,
+                candidate.host,
+                candidate.port,
+                effectiveUsername(candidate, credentials)
+            )
+            return existingSessions.firstOrNull { existing ->
+                existing.id != candidate.id &&
+                    duplicateKey(
+                        existing.name,
+                        existing.host,
+                        existing.port,
+                        effectiveUsername(existing, credentials)
+                    ) == key
+            }
+        }
+    }
+}
+
+/**
+ * SecureCRT-style Expect/Send logon action rule executed sequentially after connecting.
+ * `send` supports macro placeholders like `{PWD}` resolved from Macro Manager at connect time.
+ */
+data class LogonActionRule(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val expect: String = "",
+    val send: String = "",
+    val appendEnter: Boolean = true,
+    val isRegex: Boolean = false,
+    val hideInLog: Boolean = false,
+    val enabled: Boolean = true
+)
+
+object LogonActionCodec {
+    fun encode(rules: List<LogonActionRule>): String {
+        val arr = org.json.JSONArray()
+        rules.forEach { r ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", r.id)
+                    put("expect", r.expect)
+                    put("send", r.send)
+                    put("appendEnter", r.appendEnter)
+                    put("isRegex", r.isRegex)
+                    put("hideInLog", r.hideInLog)
+                    put("enabled", r.enabled)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decode(raw: String?): List<LogonActionRule> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val expect = obj.optString("expect", "")
+                    if (expect.isEmpty()) continue
+                    add(
+                        LogonActionRule(
+                            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            expect = expect,
+                            send = obj.optString("send", ""),
+                            appendEnter = obj.optBoolean("appendEnter", true),
+                            isRegex = obj.optBoolean("isRegex", false),
+                            hideInLog = obj.optBoolean("hideInLog", false),
+                            enabled = obj.optBoolean("enabled", true)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}
+
+/**
+ * Reusable macro metadata stored in Room. The macro's value is always stored separately
+ * inside the Keystore-encrypted SecretVault.
+ */
+data class MacroEntry(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String = "",
+    val description: String = "",
+    val isSecret: Boolean = true,
+    val hasValue: Boolean = false,
+    val updatedAt: Long = 0L
+)
+
+object MacroEngine {
+    private val NAME_REGEX = Regex("^[A-Z0-9_.-]{1,40}$")
+    private val PLACEHOLDER_REGEX = Regex("""\{([A-Za-z0-9_.-]{1,40})\}""")
+
+    fun normalizeName(raw: String): String =
+        raw.trim().removePrefix("{").removeSuffix("}").trim().uppercase()
+
+    fun isValidName(raw: String): Boolean = NAME_REGEX.matches(normalizeName(raw))
+
+    fun placeholder(name: String): String = "{${normalizeName(name)}}"
+
+    fun extractPlaceholders(template: String): List<String> =
+        PLACEHOLDER_REGEX.findAll(template).map { it.groupValues[1].uppercase() }.distinct().toList()
+
+    data class Resolution(
+        val text: String,
+        val missingNames: List<String>,
+        val usedNames: List<String>
+    )
+
+    fun resolve(template: String, values: Map<String, String>): Resolution {
+        val normalizedMap = values.entries.associate { it.key.uppercase() to it.value }
+        val missing = linkedSetOf<String>()
+        val used = linkedSetOf<String>()
+        val out = PLACEHOLDER_REGEX.replace(template) { match ->
+            val key = match.groupValues[1].uppercase()
+            val replacement = normalizedMap[key]
+            if (replacement != null) {
+                used.add(key)
+                replacement
+            } else {
+                missing.add(key)
+                match.value
+            }
+        }
+        return Resolution(
+            text = out,
+            missingNames = missing.toList(),
+            usedNames = used.toList()
+        )
+    }
+}
+
+enum class PasswordPromptReason {
+    MISSING,
+    WRONG_PASSWORD
+}
+
+data class PasswordRetryRequest(
+    val tabId: String,
+    val config: SessionConfig,
+    val reason: PasswordPromptReason,
+    val detailMessage: String = ""
 )
 
 data class HostKeyChallenge(

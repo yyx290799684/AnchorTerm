@@ -8,6 +8,7 @@ import com.yangyx.AnchorTerm.security.KeystoreCipher
 import com.yangyx.AnchorTerm.security.PinVerifyResult
 import com.yangyx.AnchorTerm.security.SecretVault
 import com.yangyx.AnchorTerm.security.SessionExporter
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -175,6 +176,143 @@ class MobileTermRobolectricTest {
 
             groupRepo.deleteGroup(renamed)
             assertEquals("Default", db.sessionDao().getById("s_lab")?.groupName)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun portForwardRulesPersistThroughRoomAndCodec() = kotlinx.coroutines.runBlocking {
+        val local = com.yangyx.AnchorTerm.model.PortForwardRule(
+            id = "pf1",
+            name = "Web UI",
+            type = com.yangyx.AnchorTerm.model.PortForwardType.LOCAL,
+            bindHost = "127.0.0.1",
+            localPort = 8080,
+            targetHost = "10.0.0.5",
+            targetPort = 80,
+            enabled = true
+        )
+        val remote = com.yangyx.AnchorTerm.model.PortForwardRule(
+            id = "pf2",
+            name = "Reverse",
+            type = com.yangyx.AnchorTerm.model.PortForwardType.REMOTE,
+            bindHost = "0.0.0.0",
+            localPort = 9000,
+            targetHost = "127.0.0.1",
+            targetPort = 3000,
+            enabled = false
+        )
+        val dynamic = com.yangyx.AnchorTerm.model.PortForwardRule(
+            id = "pf3",
+            name = "SOCKS5",
+            type = com.yangyx.AnchorTerm.model.PortForwardType.DYNAMIC,
+            bindHost = "127.0.0.1",
+            localPort = 1080,
+            enabled = true
+        )
+        val rules = listOf(local, remote, dynamic)
+        assertEquals(rules, com.yangyx.AnchorTerm.model.PortForwardCodec.decode(com.yangyx.AnchorTerm.model.PortForwardCodec.encode(rules)))
+        assertTrue(com.yangyx.AnchorTerm.model.PortForwardCodec.decode("not valid json").isEmpty())
+
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            app,
+            com.yangyx.AnchorTerm.data.MobileTermDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val cipher = KeystoreCipher(allowSoftwareFallbackForTests = true)
+            val vault = SecretVault(app, cipher)
+            val sessRepo = com.yangyx.AnchorTerm.data.SessionRepository(db.sessionDao(), vault)
+            sessRepo.saveSession(
+                SessionConfig(id = "s_pf", name = "Bastion", host = "10.0.0.1", portForwards = rules),
+                password = null
+            )
+            val reloaded = db.sessionDao().getById("s_pf")
+            assertEquals(rules, com.yangyx.AnchorTerm.model.PortForwardCodec.decode(reloaded?.portForwardsJson))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun logonActionsAndMacrosPersistWithEncryptedVaultValues() = runBlocking {
+        val actions = listOf(
+            com.yangyx.AnchorTerm.model.LogonActionRule(
+                id = "la1",
+                expect = "Password:",
+                send = "{PWD}",
+                appendEnter = true,
+                isRegex = false,
+                hideInLog = true,
+                enabled = true
+            ),
+            com.yangyx.AnchorTerm.model.LogonActionRule(
+                id = "la2",
+                expect = ">",
+                send = "display version",
+                appendEnter = true,
+                isRegex = false,
+                hideInLog = false,
+                enabled = true
+            )
+        )
+        assertEquals(
+            actions,
+            com.yangyx.AnchorTerm.model.LogonActionCodec.decode(
+                com.yangyx.AnchorTerm.model.LogonActionCodec.encode(actions)
+            )
+        )
+        assertTrue(com.yangyx.AnchorTerm.model.LogonActionCodec.decode("invalid json").isEmpty())
+
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            app,
+            com.yangyx.AnchorTerm.data.MobileTermDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val cipher = KeystoreCipher(allowSoftwareFallbackForTests = true)
+            val vault = SecretVault(app, cipher)
+            val sessRepo = com.yangyx.AnchorTerm.data.SessionRepository(db.sessionDao(), vault)
+            val macroRepo = com.yangyx.AnchorTerm.data.MacroRepository(db.macroDao(), vault)
+
+            sessRepo.saveSession(
+                SessionConfig(id = "s_la", name = "Core", host = "10.0.0.2", logonActions = actions),
+                password = null
+            )
+            val reloadedSession = db.sessionDao().getById("s_la")
+            assertEquals(actions, com.yangyx.AnchorTerm.model.LogonActionCodec.decode(reloadedSession?.logonActionsJson))
+
+            val saved = macroRepo.saveMacro(
+                com.yangyx.AnchorTerm.model.MacroEntry(
+                    id = "m_pwd",
+                    name = "pwd",
+                    description = "Core login password",
+                    isSecret = true
+                ),
+                newValue = "TopSecret99!"
+            ).getOrThrow()
+            assertEquals("PWD", saved.name)
+            assertTrue(saved.hasValue)
+            assertEquals("TopSecret99!", macroRepo.getValue("m_pwd"))
+
+            // Duplicate macro name rejected
+            val dup = macroRepo.saveMacro(
+                com.yangyx.AnchorTerm.model.MacroEntry(id = "m_pwd2", name = "PWD", isSecret = true),
+                newValue = "Other"
+            )
+            assertTrue(dup.isFailure)
+
+            // Snapshot carries value and secret marker
+            val snap = macroRepo.getMacroSnapshot()
+            assertEquals("TopSecret99!", snap.values["PWD"])
+            assertTrue(snap.secretNames.contains("PWD"))
+            assertTrue(macroRepo.cachedSecretValues().contains("TopSecret99!"))
+
+            // Delete removes from Room and SecretVault
+            macroRepo.deleteMacro("m_pwd")
+            assertEquals(null, macroRepo.getValue("m_pwd"))
+            assertTrue(macroRepo.cachedSecretValues().isEmpty())
         } finally {
             db.close()
         }

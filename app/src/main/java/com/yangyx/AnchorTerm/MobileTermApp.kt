@@ -5,6 +5,7 @@ import com.yangyx.AnchorTerm.data.AppPreferences
 import com.yangyx.AnchorTerm.data.CredentialRepository
 import com.yangyx.AnchorTerm.data.GroupRepository
 import com.yangyx.AnchorTerm.data.KeywordSchemeStore
+import com.yangyx.AnchorTerm.data.MacroRepository
 import com.yangyx.AnchorTerm.data.MobileTermDatabase
 import com.yangyx.AnchorTerm.data.SecurityRepository
 import com.yangyx.AnchorTerm.data.SessionRepository
@@ -39,6 +40,10 @@ class AppContainer(application: Application) {
         database.sessionDao(),
         database.groupDao()
     )
+    val macroRepository = MacroRepository(
+        database.macroDao(),
+        secretVault
+    )
     val securityRepository = SecurityRepository(
         database.knownHostDao(),
         database.sshKeyDao(),
@@ -47,6 +52,10 @@ class AppContainer(application: Application) {
     val transferRepository = TransferRepository(database.transferRecordDao())
     val keywordSchemeStore = KeywordSchemeStore(application)
     val networkMonitor = NetworkMonitor(application)
+
+    init {
+        sessionLogger.secretProvider = { macroRepository.cachedSecretValues() }
+    }
 }
 
 class MobileTermApp : Application() {

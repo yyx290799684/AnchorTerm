@@ -17,6 +17,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Person
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,6 +66,9 @@ import com.yangyx.AnchorTerm.data.GroupRepository
 import com.yangyx.AnchorTerm.data.SshKeyEntity
 import com.yangyx.AnchorTerm.model.AuthType
 import com.yangyx.AnchorTerm.model.CredentialProfile
+import com.yangyx.AnchorTerm.model.LogonActionRule
+import com.yangyx.AnchorTerm.model.MacroEntry
+import com.yangyx.AnchorTerm.model.PortForwardRule
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.model.SessionConfig
 import com.yangyx.AnchorTerm.model.SessionGroup
@@ -79,7 +86,9 @@ fun SessionEditorSheet(
     isQuickConnect: Boolean,
     groups: List<SessionGroup>,
     credentials: List<CredentialProfile>,
+    existingSessions: List<SessionConfig> = emptyList(),
     shortcutProfiles: List<ShortcutProfile> = emptyList(),
+    macros: List<MacroEntry> = emptyList(),
     sshKeys: List<SshKeyEntity>,
     hasCredentialPassword: (String) -> Boolean,
     linkedDeviceCountByCredential: Map<String, Int>,
@@ -88,6 +97,7 @@ fun SessionEditorSheet(
     onCreateGroup: suspend (name: String, notes: String, shortcutProfileId: String?) -> Result<SessionGroup>,
     onSaveCredential: suspend (profile: CredentialProfile, newPassword: String?, clearPassword: Boolean) -> CredentialProfile,
     onOpenShortcutManager: () -> Unit = {},
+    onOpenMacroManager: () -> Unit = {},
     onDismiss: () -> Unit,
     onSubmit: (config: SessionConfig, password: String?) -> Unit
 ) {
@@ -132,8 +142,13 @@ fun SessionEditorSheet(
     var timeoutStr by remember { mutableStateOf((initial?.timeoutSec ?: defaultTimeoutSec).toString()) }
     var selectedShortcutProfileId by remember { mutableStateOf(initial?.shortcutProfileId) }
     var shortcutMenuExpanded by remember { mutableStateOf(false) }
+    var portForwards by remember(initial) { mutableStateOf(initial?.portForwards ?: emptyList()) }
+    var showPortForwardSheet by remember { mutableStateOf(false) }
+    var logonActions by remember(initial) { mutableStateOf(initial?.logonActions ?: emptyList()) }
+    var showLogonActionsSheet by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf(initial?.notes.orEmpty()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var pendingDuplicateSave by remember { mutableStateOf<Pair<SessionConfig, String?>?>(null) }
 
     val selectedCredential = remember(selectedCredentialId, credentials) {
         selectedCredentialId?.let { id -> credentials.firstOrNull { it.id == id } }
@@ -581,6 +596,72 @@ fun SessionEditorSheet(
                 }
             }
 
+            if (protocol == ProtocolType.SSH) {
+                OutlinedButton(
+                    onClick = { showPortForwardSheet = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("session_port_forward_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AltRoute,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.pf_title),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (portForwards.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pf_count_badge, portForwards.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (protocol.supportsTerminal) {
+                OutlinedButton(
+                    onClick = { showLogonActionsSheet = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("session_logon_actions_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Code,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.logon_title),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (logonActions.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.logon_count_badge, logonActions.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             if (!isQuickConnect) {
                 if (protocol.supportsTerminal) {
                     val allSchemes = remember(shortcutProfiles) { ShortcutPresets.mergedSchemes(shortcutProfiles) }
@@ -753,7 +834,9 @@ fun SessionEditorSheet(
                             lastConnectedAt = initial?.lastConnectedAt ?: 0L,
                             plaintextRiskAckAt = initial?.plaintextRiskAckAt ?: 0L,
                             notes = notes.trim(),
-                            isEphemeral = isQuickConnect
+                            isEphemeral = isQuickConnect,
+                            portForwards = if (protocol == ProtocolType.SSH) portForwards else emptyList(),
+                            logonActions = if (protocol.supportsTerminal) logonActions else emptyList()
                         )
                         val submitPwd = when {
                             protocol == ProtocolType.TELNET -> null
@@ -761,7 +844,11 @@ fun SessionEditorSheet(
                             effectiveAuth == AuthType.PASSWORD -> password
                             else -> null
                         }
-                        onSubmit(cfg, submitPwd)
+                        if (!isQuickConnect && SessionConfig.findDuplicate(cfg, existingSessions, credentials) != null) {
+                            pendingDuplicateSave = cfg to submitPwd
+                        } else {
+                            onSubmit(cfg, submitPwd)
+                        }
                     },
                     modifier = Modifier.testTag("session_submit_button")
                 ) {
@@ -772,6 +859,36 @@ fun SessionEditorSheet(
                 }
             }
         }
+    }
+
+    if (showPortForwardSheet) {
+        PortForwardSheet(
+            title = stringResource(R.string.pf_title),
+            rules = portForwards,
+            isLiveSession = false,
+            onUpsertRule = { rule ->
+                val idx = portForwards.indexOfFirst { it.id == rule.id }
+                portForwards = if (idx >= 0) {
+                    portForwards.toMutableList().apply { set(idx, rule) }
+                } else {
+                    portForwards + rule
+                }
+            },
+            onDeleteRule = { ruleId ->
+                portForwards = portForwards.filterNot { it.id == ruleId }
+            },
+            onDismiss = { showPortForwardSheet = false }
+        )
+    }
+
+    if (showLogonActionsSheet) {
+        LogonActionsSheet(
+            rules = logonActions,
+            macros = macros,
+            onRulesChanged = { logonActions = it },
+            onOpenMacroManager = onOpenMacroManager,
+            onDismiss = { showLogonActionsSheet = false }
+        )
     }
 
     if (showCreateGroupDialog) {
@@ -808,6 +925,49 @@ fun SessionEditorSheet(
                     authType = saved.authType
                     selectedKeyId = saved.keyId
                     errorMsg = null
+                }
+            }
+        )
+    }
+
+    pendingDuplicateSave?.let { (dupCfg, dupPwd) ->
+        val dupName = dupCfg.name.ifBlank { "-" }
+        val dupUser = SessionConfig.effectiveUsername(dupCfg, credentials).ifBlank { "-" }
+        AlertDialog(
+            onDismissRequest = { pendingDuplicateSave = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary
+                )
+            },
+            title = { Text(stringResource(R.string.session_dup_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.session_dup_body,
+                        dupName,
+                        dupCfg.host,
+                        dupCfg.port,
+                        dupUser
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDuplicateSave = null
+                        onSubmit(dupCfg, dupPwd)
+                    },
+                    modifier = Modifier.testTag("duplicate_session_confirm_button")
+                ) {
+                    Text(stringResource(R.string.session_dup_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDuplicateSave = null }) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )

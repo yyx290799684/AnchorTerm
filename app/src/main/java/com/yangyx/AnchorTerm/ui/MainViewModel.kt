@@ -13,6 +13,7 @@ import com.yangyx.AnchorTerm.data.KnownHostEntity
 import com.yangyx.AnchorTerm.data.SshKeyEntity
 import com.yangyx.AnchorTerm.data.TransferRecordEntity
 import com.yangyx.AnchorTerm.data.UserSettings
+import com.yangyx.AnchorTerm.model.AppLockMode
 import com.yangyx.AnchorTerm.model.AuthPromptChallenge
 import com.yangyx.AnchorTerm.model.AuthType
 import com.yangyx.AnchorTerm.model.ConflictPolicy
@@ -20,6 +21,8 @@ import com.yangyx.AnchorTerm.model.ConnectionState
 import com.yangyx.AnchorTerm.model.CredentialProfile
 import com.yangyx.AnchorTerm.model.HostKeyChallenge
 import com.yangyx.AnchorTerm.model.KeyAlgorithm
+import com.yangyx.AnchorTerm.model.LogonActionRule
+import com.yangyx.AnchorTerm.model.MacroEntry
 import com.yangyx.AnchorTerm.model.ProtocolType
 import com.yangyx.AnchorTerm.model.RemoteFile
 import com.yangyx.AnchorTerm.model.SessionConfig
@@ -77,6 +80,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val shortcutProfiles: StateFlow<List<ShortcutProfile>> = container.shortcutProfileRepository.profilesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val macros: StateFlow<List<MacroEntry>> = container.macroRepository.macrosFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val knownHosts: StateFlow<List<KnownHostEntity>> = container.securityRepository.knownHostsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -114,6 +120,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var fileAuthDeferred: CompletableDeferred<List<String>?>? = null
 
     private var lastBackgroundedAt: Long = 0L
+    private var initialLockEvaluated: Boolean = false
+    private var isSystemAuthShowing: Boolean = false
     private var clipboardClearJob: Job? = null
 
     val terminalManager = TerminalSessionManager(
@@ -137,7 +145,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 container.sessionRepository.updateSessionName(sessionId, sysname)
             }
-        }
+        },
+        onPasswordUpdated = { cfg, newPassword ->
+            viewModelScope.launch {
+                if (cfg.credentialId != null) {
+                    container.secretVault.saveCredentialPassword(cfg.credentialId, newPassword)
+                } else {
+                    container.secretVault.saveSessionPassword(cfg.id, newPassword)
+                }
+            }
+        },
+        onPortForwardsChanged = { sessionId, rules ->
+            viewModelScope.launch {
+                val existing = sessions.value.firstOrNull { it.id == sessionId } ?: return@launch
+                container.sessionRepository.saveSession(existing.copy(portForwards = rules), null)
+            }
+        },
+        resolveMacroSnapshot = { container.macroRepository.getMacroSnapshot() }
     )
 
     val fileController = FileTransferController(
@@ -328,6 +352,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override suspend fun deleteSessionLogFile(fileName: String): Boolean =
                 container.sessionLogger.deleteLog(fileName)
+
+            override suspend fun currentMacros(): List<MacroEntry> =
+                container.macroRepository.macrosFlow.first()
+
+            override suspend fun saveMacro(
+                entry: MacroEntry,
+                newValue: String?,
+                clearValue: Boolean
+            ): Result<MacroEntry> = container.macroRepository.saveMacro(entry, newValue, clearValue)
+
+            override suspend fun deleteMacro(id: String) {
+                container.macroRepository.deleteMacro(id)
+            }
+
+            override suspend fun getMacroValue(id: String): String? =
+                container.macroRepository.getValue(id)
         }
     )
 
@@ -405,9 +445,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             container.groupRepository.ensureSeeded()
         }
         viewModelScope.launch {
-            settings.collect { s ->
-                if (s.appLockEnabled && container.secretVault.hasPin() && lastBackgroundedAt == 0L) {
-                    // Ready for lock gate when returning from background
+            val loaded = container.preferences.settingsFlow.first()
+            if (!initialLockEvaluated) {
+                initialLockEvaluated = true
+                if (loaded.appLockEnabled && canUseAppLock()) {
+                    _isLocked.value = true
                 }
             }
         }
@@ -457,15 +499,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = null
     }
 
+    fun setSystemAuthShowing(showing: Boolean) {
+        isSystemAuthShowing = showing
+    }
+
     fun onAppBackgrounded() {
-        lastBackgroundedAt = System.currentTimeMillis()
+        if (!isSystemAuthShowing) {
+            lastBackgroundedAt = System.currentTimeMillis()
+        }
         // Immediately refresh live status notification when moving to background.
         syncForegroundService()
     }
 
     fun onAppForegrounded() {
         val s = settings.value
-        if (s.appLockEnabled && hasPin() && lastBackgroundedAt > 0L) {
+        if (!isSystemAuthShowing &&
+            s.appLockEnabled &&
+            s.appLockMode == AppLockMode.ON_BACKGROUND &&
+            canUseAppLock() &&
+            lastBackgroundedAt > 0L
+        ) {
             val elapsedSec = (System.currentTimeMillis() - lastBackgroundedAt) / 1000L
             if (elapsedSec >= s.appLockTimeoutSec) {
                 _isLocked.value = true
@@ -474,10 +527,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockApp() {
+        isSystemAuthShowing = false
+        lastBackgroundedAt = 0L
         _isLocked.value = false
     }
 
+    fun canUseAppLock(): Boolean = isDeviceAuthAvailable() || hasPin()
+
+    fun isDeviceAuthAvailable(): Boolean = container.biometricLockManager.isDeviceAuthAvailable()
+
     fun hasPin(): Boolean = container.secretVault.hasPin()
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        updateSettings { it.copy(appLockEnabled = enabled) }
+        if (!enabled) {
+            _isLocked.value = false
+        }
+    }
 
     fun setPin(pin: String) {
         container.secretVault.setPin(pin)
@@ -494,7 +560,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun verifyPin(pin: String): PinVerifyResult {
         val res = container.secretVault.verifyPin(pin)
         if (res is PinVerifyResult.Success) {
-            _isLocked.value = false
+            unlockApp()
         }
         return res
     }
@@ -679,6 +745,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 terminalManager.clearShortcutProfile(id)
             }
             showToast(if (isBuiltInReset) "Preset reset to default" else "Shortcut scheme deleted")
+        }
+    }
+
+    fun getMacroValue(id: String): String? = container.macroRepository.getValue(id)
+
+    fun saveMacro(entry: MacroEntry, newValue: String?, clearValue: Boolean = false) {
+        viewModelScope.launch {
+            container.macroRepository.saveMacro(entry, newValue, clearValue)
+                .onSuccess { showToast("Macro {${it.name}} saved") }
+                .onFailure { showToast(it.message ?: "Failed to save macro") }
+        }
+    }
+
+    fun deleteMacro(id: String) {
+        viewModelScope.launch {
+            container.macroRepository.deleteMacro(id)
+            showToast("Macro deleted")
         }
     }
 
@@ -1035,8 +1118,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSettings(transform: (UserSettings) -> UserSettings) {
+        val wasAutoLog = settings.value.sessionLoggingEnabled
         viewModelScope.launch {
             container.preferences.update(transform)
+            val isAutoLog = container.preferences.settingsFlow.first().sessionLoggingEnabled
+            if (!wasAutoLog && isAutoLog) {
+                terminalManager.enableLoggingForAllTabs()
+            }
             syncForegroundService()
         }
     }

@@ -16,9 +16,10 @@ import java.util.UUID
         TransferRecordEntity::class,
         CredentialEntity::class,
         GroupEntity::class,
-        ShortcutProfileEntity::class
+        ShortcutProfileEntity::class,
+        MacroEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = false
 )
 abstract class MobileTermDatabase : RoomDatabase() {
@@ -29,6 +30,7 @@ abstract class MobileTermDatabase : RoomDatabase() {
     abstract fun credentialDao(): CredentialDao
     abstract fun groupDao(): GroupDao
     abstract fun shortcutProfileDao(): ShortcutProfileDao
+    abstract fun macroDao(): MacroDao
 
     companion object {
         @Volatile
@@ -123,13 +125,38 @@ abstract class MobileTermDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sessions` ADD COLUMN `portForwardsJson` TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sessions` ADD COLUMN `logonActionsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `macros` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `isSecret` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_macros_name` ON `macros` (`name`)")
+            }
+        }
+
         fun getInstance(context: Context): MobileTermDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     MobileTermDatabase::class.java,
                     "mobileterm.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { INSTANCE = it }
             }

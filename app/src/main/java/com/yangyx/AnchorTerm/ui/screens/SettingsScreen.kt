@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yangyx.AnchorTerm.R
 import com.yangyx.AnchorTerm.data.UserSettings
 import com.yangyx.AnchorTerm.model.AppLanguage
+import com.yangyx.AnchorTerm.model.AppLockMode
 import com.yangyx.AnchorTerm.model.TerminalColorScheme
 import com.yangyx.AnchorTerm.model.ThemeMode
 import com.yangyx.AnchorTerm.service.SessionForegroundService
@@ -81,6 +82,7 @@ import com.yangyx.AnchorTerm.ui.theme.JetBrainsMonoFontFamily
 fun SettingsScreen(
     settings: UserSettings,
     hasPin: Boolean,
+    deviceAuthAvailable: Boolean,
     notifPermissionGranted: Boolean,
     keywordSchemes: List<KeywordHighlightScheme> = emptyList(),
     onRequestNotifPermission: () -> Unit,
@@ -89,6 +91,7 @@ fun SettingsScreen(
     onSaveKeywordScheme: (KeywordHighlightScheme) -> Unit = {},
     onResetKeywordScheme: (String) -> Unit = {},
     onDeleteKeywordScheme: (String) -> Unit = {},
+    onSetAppLockEnabled: (Boolean) -> Unit,
     onSetPin: (String) -> Unit,
     onDisableLock: () -> Unit,
     onExportDiagnostics: (Uri) -> Unit,
@@ -353,23 +356,51 @@ fun SettingsScreen(
         // Security & Vault
         item {
             SettingsCard(title = stringResource(R.string.settings_section_security)) {
+                val canEnableLock = deviceAuthAvailable || hasPin
+                val lockActive = settings.appLockEnabled && canEnableLock
                 ToggleRow(
                     title = stringResource(R.string.settings_app_lock),
-                    checked = settings.appLockEnabled && hasPin,
+                    subtitle = stringResource(R.string.settings_app_lock_desc),
+                    checked = lockActive,
                     onToggle = { enabled ->
                         if (enabled) {
-                            if (hasPin) onUpdateSettings { it.copy(appLockEnabled = true) }
-                            else showPinDialog = true
+                            if (canEnableLock) onSetAppLockEnabled(true)
+                            else {
+                                pinInput = ""
+                                pinConfirm = ""
+                                showPinDialog = true
+                            }
                         } else {
-                            onDisableLock()
+                            onSetAppLockEnabled(false)
                         }
-                    }
+                    },
+                    switchModifier = Modifier.testTag("settings_app_lock_switch")
                 )
+                if (lockActive) {
+                    Text(
+                        text = stringResource(R.string.settings_app_lock_timing),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = settings.appLockMode == AppLockMode.FIRST_LAUNCH,
+                            onClick = { onUpdateSettings { it.copy(appLockMode = AppLockMode.FIRST_LAUNCH) } },
+                            label = { Text(stringResource(R.string.settings_app_lock_first_launch)) },
+                            modifier = Modifier.testTag("lock_mode_first_launch")
+                        )
+                        FilterChip(
+                            selected = settings.appLockMode == AppLockMode.ON_BACKGROUND,
+                            onClick = { onUpdateSettings { it.copy(appLockMode = AppLockMode.ON_BACKGROUND) } },
+                            label = { Text(stringResource(R.string.settings_app_lock_background)) },
+                            modifier = Modifier.testTag("lock_mode_background")
+                        )
+                    }
+                }
                 OutlinedButton(
                     onClick = { pinInput = ""; pinConfirm = ""; showPinDialog = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(stringResource(R.string.settings_setup_pin))
+                    Text(stringResource(R.string.settings_setup_pin_optional))
                 }
                 ToggleRow(
                     title = stringResource(R.string.settings_flag_secure),
@@ -388,8 +419,10 @@ fun SettingsScreen(
                 }
                 ToggleRow(
                     title = stringResource(R.string.settings_session_logging),
+                    subtitle = stringResource(R.string.settings_session_logging_desc),
                     checked = settings.sessionLoggingEnabled,
-                    onToggle = { v -> onUpdateSettings { it.copy(sessionLoggingEnabled = v) } }
+                    onToggle = { v -> onUpdateSettings { it.copy(sessionLoggingEnabled = v) } },
+                    switchModifier = Modifier.testTag("settings_auto_logging_switch")
                 )
                 OutlinedButton(
                     onClick = onOpenSessionLogs,
@@ -536,7 +569,7 @@ fun SettingsScreen(
     if (showPinDialog) {
         AlertDialog(
             onDismissRequest = { showPinDialog = false },
-            title = { Text(stringResource(R.string.settings_setup_pin)) },
+            title = { Text(stringResource(R.string.settings_setup_pin_optional)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -648,14 +681,29 @@ private fun SettingsCard(
 private fun ToggleRow(
     title: String,
     checked: Boolean,
-    onToggle: (Boolean) -> Unit
+    onToggle: (Boolean) -> Unit,
+    subtitle: String? = null,
+    switchModifier: Modifier = Modifier
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onToggle)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onToggle,
+            modifier = switchModifier
+        )
     }
 }
