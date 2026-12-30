@@ -760,12 +760,10 @@ fun SessionLogsSheet(
                     val latestFontSizeSp by rememberUpdatedState(logFontSizeSp)
                     val vScroll = rememberScrollState()
                     val hScroll = rememberScrollState()
-                    val scrollModifier = if (wordWrap) {
-                        Modifier.verticalScroll(vScroll)
-                    } else {
-                        Modifier
-                            .verticalScroll(vScroll)
-                            .horizontalScroll(hScroll)
+                    LaunchedEffect(wordWrap) {
+                        if (wordWrap && hScroll.value > 0) {
+                            hScroll.scrollTo(0)
+                        }
                     }
 
                     // Two-finger pinch-to-zoom layered outside scrollables using Initial pass
@@ -826,25 +824,34 @@ fun SessionLogsSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(scrollModifier)
-                                .padding(10.dp)
+                                .verticalScroll(vScroll)
                         ) {
-                            if (previewText.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.logs_empty_content),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                SelectionContainer {
-                                    Text(
-                                        text = annotated,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = logFontSizeSp.sp,
-                                        lineHeight = (logFontSizeSp * 1.38f).sp,
-                                        softWrap = wordWrap,
-                                        color = MaterialTheme.colorScheme.onSurface
+                            Box(
+                                modifier = Modifier
+                                    .then(
+                                        if (wordWrap) Modifier.fillMaxWidth()
+                                        else Modifier.horizontalScroll(hScroll)
                                     )
+                                    .padding(10.dp)
+                            ) {
+                                if (previewText.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.logs_empty_content),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    SelectionContainer {
+                                        Text(
+                                            text = annotated,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = logFontSizeSp.sp,
+                                            lineHeight = (logFontSizeSp * 1.38f).sp,
+                                            softWrap = wordWrap,
+                                            overflow = if (wordWrap) TextOverflow.Clip else TextOverflow.Visible,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }

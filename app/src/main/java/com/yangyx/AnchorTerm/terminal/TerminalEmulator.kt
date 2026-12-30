@@ -116,6 +116,7 @@ class TerminalEmulator(
         private set
 
     private var version = 0
+    private val pendingLogLine = StringBuilder()
 
     // Parser state
     private enum class ParseState { GROUND, ESC, ESC_INTERMEDIATE, CSI, OSC, OSC_ESC }
@@ -155,6 +156,7 @@ class TerminalEmulator(
 
     fun clearAll() {
         synchronized(lock) {
+            pendingLogLine.setLength(0)
             scrollback.clear()
             scrollbackWrapped.clear()
             activeScreen = createScreen(rows, cols)
@@ -188,6 +190,7 @@ class TerminalEmulator(
                             scrollback.removeFirst()
                             if (scrollbackWrapped.isNotEmpty()) scrollbackWrapped.removeFirst()
                         }
+                        emitLogRow(line, wrapped)
                     }
                 }
                 primaryScreen = primaryResized.screen
@@ -196,6 +199,7 @@ class TerminalEmulator(
                 cursorRow = (cursorRow - rowShift).coerceIn(0, safeRows - 1)
                 cursorCol = cursorCol.coerceIn(0, safeCols - 1)
             } else {
+                flushPendingLogLineLocked()
                 val reflowed = reflowPrimaryAndScrollback(safeRows, safeCols)
                 scrollback.clear()
                 scrollbackWrapped.clear()
@@ -702,13 +706,14 @@ class TerminalEmulator(
         repeat(count) {
             if (addToScrollback) {
                 val evicted = cloneLine(activeScreen[top])
+                val wasWrapped = activeWrapped[top]
                 scrollback.addLast(evicted)
-                scrollbackWrapped.addLast(activeWrapped[top])
+                scrollbackWrapped.addLast(wasWrapped)
                 if (scrollback.size > maxScrollback) {
                     scrollback.removeFirst()
                     if (scrollbackWrapped.isNotEmpty()) scrollbackWrapped.removeFirst()
                 }
-                onLineCommitted?.invoke(lineToText(evicted))
+                emitLogRow(evicted, wasWrapped)
             }
             for (r in top until bottom) {
                 activeScreen[r] = activeScreen[r + 1]
@@ -753,6 +758,7 @@ class TerminalEmulator(
                 }
             }
             3 -> {
+                pendingLogLine.setLength(0)
                 scrollback.clear()
                 scrollbackWrapped.clear()
                 for (r in 0 until rows) {
@@ -1000,12 +1006,55 @@ class TerminalEmulator(
     private fun cloneLine(line: Array<TermCell>): Array<TermCell> =
         Array(line.size) { i -> TermCell(line[i].char, line[i].width, line[i].style) }
 
-    private fun lineToText(line: Array<TermCell>): String {
+    private fun lineToRawText(line: Array<TermCell>): String {
         val sb = StringBuilder(line.size)
         for (cell in line) {
             if (cell.width > 0) sb.append(cell.char)
         }
-        return sb.toString().trimEnd()
+        return sb.toString()
+    }
+
+    private fun lineToText(line: Array<TermCell>): String = lineToRawText(line).trimEnd()
+
+    private fun emitLogRow(line: Array<TermCell>, wasWrapped: Boolean) {
+        val callback = onLineCommitted ?: return
+        if (wasWrapped) {
+            pendingLogLine.append(lineToRawText(line))
+            if (pendingLogLine.length >= MAX_PENDING_LOG_CHARS) {
+                val chunk = pendingLogLine.toString()
+                pendingLogLine.setLength(0)
+                callback.invoke(chunk)
+            }
+        } else {
+            if (pendingLogLine.isEmpty()) {
+                callback.invoke(lineToText(line))
+            } else {
+                pendingLogLine.append(lineToRawText(line))
+                val full = pendingLogLine.toString().trimEnd()
+                pendingLogLine.setLength(0)
+                callback.invoke(full)
+            }
+        }
+    }
+
+    private fun flushPendingLogLineLocked() {
+        val callback = onLineCommitted ?: return
+        if (pendingLogLine.isEmpty()) return
+        val full = pendingLogLine.toString().trimEnd()
+        pendingLogLine.setLength(0)
+        callback.invoke(full)
+    }
+
+    fun flushPendingLogLine() {
+        synchronized(lock) {
+            flushPendingLogLineLocked()
+        }
+    }
+
+    fun clearPendingLogLine() {
+        synchronized(lock) {
+            pendingLogLine.setLength(0)
+        }
     }
 
     fun getTailLines(maxLines: Int = 16): List<String> = synchronized(lock) {
@@ -1028,6 +1077,8 @@ class TerminalEmulator(
     }
 
     companion object {
+        private const val MAX_PENDING_LOG_CHARS = 16_384
+
         /**
          * Returns terminal column width for a Unicode code point (East Asian CJK wide chars = 2).
          */

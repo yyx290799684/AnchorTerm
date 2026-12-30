@@ -999,4 +999,23 @@ class MobileTermUnitTest {
         assertEquals("Sending auth token [REDACTED] done", redacted)
         assertFalse(redacted.contains(secret))
     }
+
+    @Test
+    fun terminalEmulatorMergesSoftWrappedLinesForLogCommit() {
+        val committed = mutableListOf<String>()
+        val emu = TerminalEmulator(
+            initialCols = 40,
+            initialRows = 8,
+            onLineCommitted = { committed.add(it) }
+        )
+
+        val longLine = "A".repeat(39) + " " + "B".repeat(40) + "END"
+        emu.writeText(longLine + "\r\n")
+        emu.writeText("short-line-1\r\n")
+        // Push enough lines to evict the entire long line and short-line-1 off the 8-row screen
+        repeat(10) { i -> emu.writeText("pad-$i\r\n") }
+
+        assertEquals(longLine, committed.first())
+        assertEquals("short-line-1", committed[1])
+    }
 }

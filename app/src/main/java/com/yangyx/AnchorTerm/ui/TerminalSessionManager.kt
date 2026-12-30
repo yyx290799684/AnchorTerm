@@ -181,6 +181,7 @@ class TerminalSessionManager(
     }
 
     fun closeTab(tabId: String) {
+        emulators[tabId]?.flushPendingLogLine()
         sessionLogger.stopSessionLog(tabId)
         connections.remove(tabId)?.disconnect()
         emulators.remove(tabId)
@@ -231,8 +232,10 @@ class TerminalSessionManager(
             cur.copy(loggingEnabled = next)
         }
         if (turningOn) {
+            emulators[tabId]?.clearPendingLogLine()
             createdFileName = sessionLogger.startNewSessionLog(tabId, label)?.name
         } else {
+            emulators[tabId]?.flushPendingLogLine()
             sessionLogger.stopSessionLog(tabId)
         }
         return createdFileName
@@ -252,6 +255,7 @@ class TerminalSessionManager(
             }
         }
         toStart.forEach { (tabId, label) ->
+            emulators[tabId]?.clearPendingLogLine()
             sessionLogger.startNewSessionLog(tabId, label)
         }
     }
