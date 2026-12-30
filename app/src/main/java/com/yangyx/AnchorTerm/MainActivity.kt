@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
@@ -252,6 +253,9 @@ private fun MobileTermRoot(
     val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val sessionsListState = rememberLazyListState()
+    var sessionsSearchQuery by remember { mutableStateOf("") }
+    var sessionsSelectedGroup by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toastMsg) {
         val msg = toastMsg ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -260,6 +264,7 @@ private fun MobileTermRoot(
 
     var editorVisible by remember { mutableStateOf(false) }
     var editingSession by remember { mutableStateOf<SessionConfig?>(null) }
+    var editingPasswordOverride by remember { mutableStateOf<String?>(null) }
     var editorIsQuick by remember { mutableStateOf(false) }
     var showShortcutManagerFromEditor by remember { mutableStateOf(false) }
     var showMacroManagerFromEditor by remember { mutableStateOf(false) }
@@ -449,6 +454,11 @@ private fun MobileTermRoot(
                             NavDestination.SESSIONS -> SessionsScreen(
                                 sessions = sessions,
                                 groups = groups,
+                                listState = sessionsListState,
+                                searchQuery = sessionsSearchQuery,
+                                onSearchQueryChange = { sessionsSearchQuery = it },
+                                selectedGroup = sessionsSelectedGroup,
+                                onSelectedGroupChange = { sessionsSelectedGroup = it },
                                 credentials = credentials,
                                 shortcutProfiles = shortcutProfiles,
                                 macros = macros,
@@ -471,20 +481,39 @@ private fun MobileTermRoot(
                                 onOpenFiles = { viewModel.openFilesForSession(it) },
                                 onNewSession = {
                                     editingSession = null
+                                    editingPasswordOverride = null
                                     editorIsQuick = false
                                     editorVisible = true
                                 },
                                 onQuickConnect = {
                                     editingSession = null
+                                    editingPasswordOverride = null
                                     editorIsQuick = true
                                     editorVisible = true
                                 },
                                 onEditSession = {
                                     editingSession = it
+                                    editingPasswordOverride = null
                                     editorIsQuick = false
                                     editorVisible = true
                                 },
-                                onDuplicateSession = { viewModel.duplicateSession(it) },
+                                onDuplicateSession = { source ->
+                                    val baseName = source.name.ifBlank { "${source.host}:${source.port}" }
+                                    val copiedPwd = if (source.credentialId == null) {
+                                        viewModel.getSavedPassword(source.id)
+                                    } else {
+                                        ""
+                                    }
+                                    editingSession = source.copy(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        name = "$baseName (Copy)",
+                                        isFavorite = false,
+                                        lastConnectedAt = 0L
+                                    )
+                                    editingPasswordOverride = copiedPwd
+                                    editorIsQuick = false
+                                    editorVisible = true
+                                },
                                 onDeleteSession = { viewModel.deleteSession(it) },
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                                 onCreateGroup = { name, notes, shortcutId ->
@@ -679,7 +708,7 @@ private fun MobileTermRoot(
     if (editorVisible) {
         SessionEditorSheet(
             initial = editingSession,
-            initialPassword = editingSession?.takeIf { it.credentialId == null }
+            initialPassword = editingPasswordOverride ?: editingSession?.takeIf { it.credentialId == null }
                 ?.let { viewModel.getSavedPassword(it.id) }.orEmpty(),
             isQuickConnect = editorIsQuick,
             groups = groups,
@@ -743,6 +772,9 @@ private fun MobileTermRoot(
             onDeleteLog = { fileName -> viewModel.deleteSessionLog(fileName) },
             onClearAllLogs = { viewModel.clearLogs() },
             onCopyText = { text -> viewModel.copySensitiveToClipboard("session_log", text) },
+            keywordSchemes = keywordSchemes,
+            defaultKeywordSchemeId = settings.activeKeywordSchemeId,
+            defaultFontSizeSp = settings.defaultFontSizeSp,
             onDismiss = { showSessionLogsSheet = false }
         )
     }

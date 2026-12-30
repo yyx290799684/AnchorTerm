@@ -62,6 +62,13 @@ data class TerminalTab(
     val portForwardStatuses: Map<String, PortForwardStatus> = emptyMap()
 ) {
     fun effectivePeerType(): PeerType = peerTypeOverride ?: peerInfo.type
+
+    val isActiveConnection: Boolean
+        get() = state == ConnectionState.CONNECTED ||
+            state == ConnectionState.CONNECTING ||
+            state == ConnectionState.AWAITING_HOST_KEY ||
+            state == ConnectionState.AWAITING_AUTH_INPUT ||
+            state == ConnectionState.RECONNECTING
 }
 
 class TerminalSessionManager(
@@ -532,8 +539,8 @@ class TerminalSessionManager(
                     it.copy(state = ConnectionState.DISCONNECTED, statusMessage = msg)
                 }
                 refreshSnapshot(tabId)
-                emitActiveCount()
                 onConnectionLostNotify(tab.config.name.ifBlank { tab.config.host }, msg)
+                emitActiveCount()
             }
 
             override fun onError(error: ProtocolError) {

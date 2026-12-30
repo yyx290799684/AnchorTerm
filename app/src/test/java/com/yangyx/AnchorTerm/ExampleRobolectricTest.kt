@@ -74,7 +74,7 @@ class ExampleRobolectricTest {
     val singleNotif = SessionForegroundService.buildLiveUpdateNotification(context, 1, 0, singleConnected)
     assertTrue((singleNotif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0)
     assertTrue(singleNotif.extras.getBoolean(android.app.Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false))
-    assertTrue(singleNotif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.isNotBlank() == true)
+    assertEquals("HZ-GUYI-NE40E-S1", singleNotif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString())
     assertEquals("android.app.Notification\$BigTextStyle", singleNotif.extras.getString(android.app.Notification.EXTRA_TEMPLATE))
 
     val multi = listOf(
@@ -85,8 +85,32 @@ class ExampleRobolectricTest {
     assertTrue((multiNotif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0)
     assertTrue(multiNotif.extras.getBoolean(android.app.Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false))
     assertEquals("android.app.Notification\$BigTextStyle", multiNotif.extras.getString(android.app.Notification.EXTRA_TEMPLATE))
-    assertTrue(multiNotif.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.contains("Router-1") == true)
-    assertTrue(multiNotif.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.contains("Server-2") == true)
+    val multiBigText = multiNotif.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+    assertTrue(multiBigText.contains("Router-1"))
+    assertTrue(multiBigText.contains("Server-2"))
+    assertFalse(multiBigText.contains("(SSH)"))
+
+    // Disconnect banner with 1 remaining device
+    val bannerNotif = SessionForegroundService.buildLiveUpdateNotification(
+      context = context,
+      sessionCount = 1,
+      transfers = 0,
+      devices = singleConnected,
+      transientBanner = "Disconnected Router-2"
+    )
+    assertEquals("Disconnected Router-2", bannerNotif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString())
+    assertTrue(bannerNotif.extras.getBoolean(android.app.Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false))
+
+    // LAN Web Console keep-alive notification when 0 terminal sessions are active
+    val lanNotif = SessionForegroundService.buildLiveUpdateNotification(
+      context = context,
+      sessionCount = 0,
+      transfers = 0,
+      devices = emptyList(),
+      lanServerPort = 9898
+    )
+    assertTrue((lanNotif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0)
+    assertTrue(lanNotif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.contains("9898") == true)
   }
 
   @Test

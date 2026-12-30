@@ -21,13 +21,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -138,6 +143,11 @@ import com.yangyx.AnchorTerm.ui.theme.JetBrainsMonoFontFamily
 fun SessionsScreen(
     sessions: List<SessionConfig>,
     groups: List<SessionGroup>,
+    listState: LazyListState = rememberLazyListState(),
+    searchQuery: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
+    selectedGroup: String? = null,
+    onSelectedGroupChange: (String?) -> Unit = {},
     credentials: List<CredentialProfile>,
     shortcutProfiles: List<ShortcutProfile> = emptyList(),
     macros: List<MacroEntry> = emptyList(),
@@ -180,8 +190,6 @@ fun SessionsScreen(
     var viewModeOverride by remember(isLandscape) { mutableStateOf<SessionViewMode?>(null) }
     val effectiveViewMode = viewModeOverride ?: if (isLandscape) SessionViewMode.GRID else SessionViewMode.LIST
 
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedGroup by remember { mutableStateOf<String?>(null) }
     var showGroupManager by remember { mutableStateOf(false) }
     var showShortcutManager by remember { mutableStateOf(false) }
     var showMacroManager by remember { mutableStateOf(false) }
@@ -256,7 +264,7 @@ fun SessionsScreen(
 
     LaunchedEffect(groupNames) {
         if (selectedGroup != null && selectedGroup !in groupNames) {
-            selectedGroup = null
+            onSelectedGroupChange(null)
         }
     }
 
@@ -335,6 +343,7 @@ fun SessionsScreen(
             else -> 2
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -571,7 +580,7 @@ fun SessionsScreen(
             item {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = onSearchQueryChange,
                     placeholder = { Text(stringResource(R.string.sessions_search_hint)) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
@@ -589,7 +598,7 @@ fun SessionsScreen(
                     item {
                         FilterChip(
                             selected = selectedGroup == null,
-                            onClick = { selectedGroup = null },
+                            onClick = { onSelectedGroupChange(null) },
                             label = { Text(stringResource(R.string.sessions_all_groups)) }
                         )
                     }
@@ -597,7 +606,7 @@ fun SessionsScreen(
                         val count = deviceCountByGroup[g] ?: 0
                         FilterChip(
                             selected = selectedGroup == g,
-                            onClick = { selectedGroup = if (selectedGroup == g) null else g },
+                            onClick = { onSelectedGroupChange(if (selectedGroup == g) null else g) },
                             label = { Text(if (count > 0) "$g ($count)" else g) }
                         )
                     }
@@ -1211,7 +1220,13 @@ fun SessionsScreen(
             onDismissRequest = { showBatchGroupDialog = false },
             title = { Text(stringResource(R.string.multiselect_move_group)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     groupNames.forEach { g ->
                         Surface(
                             onClick = {
@@ -1247,7 +1262,13 @@ fun SessionsScreen(
             onDismissRequest = { showBatchCredDialog = false },
             title = { Text(stringResource(R.string.multiselect_bind_credential)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Surface(
                         onClick = {
                             onBindCredentialBatch(selectedIds.toList(), null)
@@ -1306,7 +1327,13 @@ fun SessionsScreen(
             onDismissRequest = { showBatchShortcutDialog = false },
             title = { Text(stringResource(R.string.multiselect_shortcut)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Surface(
                         onClick = {
                             onSetShortcutProfileBatch(selectedIds.toList(), null)
@@ -1460,50 +1487,10 @@ private fun SessionCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = session.groupName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
-                    }
-                    if (linkedAccount != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = linkedAccount.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
+                SessionMetadataRow(
+                    session = session,
+                    linkedAccount = linkedAccount
+                )
             }
             if (reorderMode) {
                 IconButton(
@@ -1708,14 +1695,21 @@ private fun SessionTileCard(
                             .size(16.dp)
                     )
                 }
-                Text(
-                    text = session.name.ifBlank { "${session.host}:${session.port}" },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = session.name.ifBlank { "${session.host}:${session.port}" },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    ProtocolBadge(session.protocol)
+                }
                 if (session.isFavorite) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
@@ -1803,60 +1797,10 @@ private fun SessionTileCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        color = accent.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                            Text(
-                                text = session.protocol.displayName.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    if (session.portForwards.isNotEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AltRoute,
-                                    contentDescription = stringResource(R.string.pf_title),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = "${session.portForwards.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
+                SessionMetadataRow(
+                    session = session,
+                    linkedAccount = linkedAccount
+                )
             }
 
             if (reorderMode) {
@@ -1885,6 +1829,111 @@ private fun SessionTileCard(
                             contentDescription = stringResource(R.string.reorder_move_next)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionMetadataRow(
+    session: SessionConfig,
+    linkedAccount: CredentialProfile?,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.weight(1f, fill = false)
+        ) {
+            Text(
+                text = session.groupName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+            )
+        }
+        if (linkedAccount != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = linkedAccount.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        if (session.portForwards.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AltRoute,
+                        contentDescription = stringResource(R.string.pf_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "${session.portForwards.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        if (session.logonActions.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Code,
+                        contentDescription = stringResource(R.string.logon_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "${session.logonActions.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
             }
         }

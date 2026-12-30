@@ -9,8 +9,10 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -134,6 +136,9 @@ internal class ForegroundServiceHandshake {
  */
 class SessionForegroundService : Service() {
 
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
     override fun onCreate() {
         super.onCreate()
         ensureChannels(this)
@@ -148,6 +153,8 @@ class SessionForegroundService : Service() {
             }
             if (action == ACTION_DISCONNECT_ALL) {
                 onDisconnectAllRequested?.invoke()
+            } else {
+                releaseLanLocks()
             }
             handshake.onStoppedBySelf()
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -158,18 +165,34 @@ class SessionForegroundService : Service() {
         val activeTransfers = intent?.getIntExtra(EXTRA_TRANSFER_COUNT, 0) ?: 0
         val devicesJson = intent?.getStringExtra(EXTRA_DEVICES_JSON).orEmpty()
         val devices = decodeDevices(devicesJson)
+        val transientBanner = intent?.getStringExtra(EXTRA_TRANSIENT_BANNER).orEmpty()
+        val lanPort = intent?.getIntExtra(EXTRA_LAN_PORT, 0) ?: 0
         val activeSessions = if (devices.isNotEmpty()) {
             devices.size
         } else {
             intent?.getIntExtra(EXTRA_SESSION_COUNT, 0) ?: 0
         }
-        val notification = buildLiveUpdateNotification(this, activeSessions, activeTransfers, devices)
+        if (lanPort > 0) {
+            acquireLanLocks()
+        } else {
+            releaseLanLocks()
+        }
+        val notification = buildLiveUpdateNotification(
+            context = this,
+            sessionCount = activeSessions,
+            transfers = activeTransfers,
+            devices = devices,
+            transientBanner = transientBanner,
+            lanServerPort = lanPort
+        )
         if (!promoteToForegroundSafe(notification)) {
+            releaseLanLocks()
             handshake.onStartCommandPromotionFailed()
             stopSelf(startId)
             return START_NOT_STICKY
         }
         if (handshake.onStartCommandPromoted()) {
+            releaseLanLocks()
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf(startId)
         }
@@ -177,8 +200,50 @@ class SessionForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        releaseLanLocks()
         handshake.onDestroyed()
         super.onDestroy()
+    }
+
+    private fun acquireLanLocks() {
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java)
+            if (pm != null && wakeLock?.isHeld != true) {
+                val lock = wakeLock ?: pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "AnchorTerm:LanWebConsole"
+                ).apply { setReferenceCounted(false) }
+                lock.acquire(60 * 60 * 1000L * 6) // 6h safety ceiling while LAN console is toggled ON
+                wakeLock = lock
+            }
+        }
+        runCatching {
+            val wm = applicationContext.getSystemService(WifiManager::class.java)
+            if (wm != null && wifiLock?.isHeld != true) {
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                val lock = wifiLock ?: wm.createWifiLock(mode, "AnchorTerm:LanWebWifi").apply {
+                    setReferenceCounted(false)
+                }
+                lock.acquire()
+                wifiLock = lock
+            }
+        }
+    }
+
+    private fun releaseLanLocks() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        wifiLock = null
     }
 
     private fun promoteToForegroundSafe(notification: Notification): Boolean {
@@ -212,6 +277,8 @@ class SessionForegroundService : Service() {
         const val EXTRA_SESSION_COUNT = "session_count"
         const val EXTRA_TRANSFER_COUNT = "transfer_count"
         const val EXTRA_DEVICES_JSON = "devices_json"
+        const val EXTRA_TRANSIENT_BANNER = "transient_banner"
+        const val EXTRA_LAN_PORT = "lan_port"
         const val EXTRA_OPEN_TERMINAL = "open_terminal"
 
         internal val handshake = ForegroundServiceHandshake()
@@ -297,7 +364,9 @@ class SessionForegroundService : Service() {
             context: Context,
             sessionCount: Int,
             transfers: Int,
-            devices: List<DeviceNotificationItem>
+            devices: List<DeviceNotificationItem>,
+            transientBanner: String = "",
+            lanServerPort: Int = 0
         ): Notification {
             val openIntent = PendingIntent.getActivity(
                 context,
@@ -337,7 +406,7 @@ class SessionForegroundService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setSubText(context.getString(R.string.app_name))
 
-            if (earliestConnectedAt > 0L) {
+            if (transientBanner.isBlank() && earliestConnectedAt > 0L) {
                 builder.setShowWhen(true)
                     .setWhen(earliestConnectedAt)
                     .setUsesChronometer(true)
@@ -347,10 +416,26 @@ class SessionForegroundService : Service() {
             }
 
             when {
+                transientBanner.isNotBlank() -> {
+                    val body = when {
+                        devices.size == 1 -> "${stateText(context, devices[0].state)} · ${devices[0].displayName}"
+                        devices.size > 1 -> context.getString(R.string.fgs_title_multi, devices.size)
+                        lanServerPort > 0 -> context.getString(R.string.fgs_lan_text, lanServerPort)
+                        else -> context.getString(R.string.fgs_state_disconnected)
+                    }
+                    builder.setContentTitle(transientBanner)
+                        .setContentText(body)
+                        .setStyle(
+                            NotificationCompat.BigTextStyle()
+                                .setBigContentTitle(transientBanner)
+                                .bigText(body)
+                        )
+                        .setShortCriticalText(context.getString(R.string.fgs_chip_disconnected))
+                }
                 devices.size == 1 -> {
                     val d = devices[0]
                     val stateLabel = stateText(context, d.state)
-                    val title = context.getString(R.string.fgs_title_single, d.displayName, d.protocol)
+                    val title = d.displayName
                     val text = if (transfers > 0) {
                         "$stateLabel · ${d.hostPort} · ${context.getString(R.string.fgs_status_sessions_transfers, 1, transfers)}"
                     } else {
@@ -390,7 +475,7 @@ class SessionForegroundService : Service() {
                     val lines = buildString {
                         devices.take(5).forEachIndexed { idx, d ->
                             if (idx > 0) append('\n')
-                            append("${stateDot(d.state)} ${d.displayName} (${d.protocol}) · ${stateText(context, d.state)}")
+                            append("${stateDot(d.state)} ${d.displayName} · ${stateText(context, d.state)}")
                         }
                         if (devices.size > 5) {
                             append('\n')
@@ -407,6 +492,18 @@ class SessionForegroundService : Service() {
                         )
                         .setShortCriticalText(context.getString(R.string.fgs_chip_multi, displayCount))
                         .setNumber(displayCount)
+                }
+                lanServerPort > 0 -> {
+                    val title = context.getString(R.string.fgs_lan_title)
+                    val content = context.getString(R.string.fgs_lan_text, lanServerPort)
+                    builder.setContentTitle(title)
+                        .setContentText(content)
+                        .setStyle(
+                            NotificationCompat.BigTextStyle()
+                                .setBigContentTitle(title)
+                                .bigText(content)
+                        )
+                        .setShortCriticalText(context.getString(R.string.fgs_chip_lan))
                 }
                 else -> {
                     val content = if (transfers > 0) {
@@ -447,9 +544,11 @@ class SessionForegroundService : Service() {
             context: Context,
             sessions: Int,
             transfers: Int,
-            devices: List<DeviceNotificationItem> = emptyList()
+            devices: List<DeviceNotificationItem> = emptyList(),
+            transientBanner: String = "",
+            lanServerPort: Int = 0
         ) {
-            if (devices.isEmpty() && sessions <= 0 && transfers <= 0) {
+            if (devices.isEmpty() && sessions <= 0 && transfers <= 0 && transientBanner.isBlank() && lanServerPort <= 0) {
                 stop(context)
                 return
             }
@@ -459,6 +558,8 @@ class SessionForegroundService : Service() {
                 putExtra(EXTRA_SESSION_COUNT, sessions)
                 putExtra(EXTRA_TRANSFER_COUNT, transfers)
                 putExtra(EXTRA_DEVICES_JSON, encodeDevices(devices))
+                putExtra(EXTRA_TRANSIENT_BANNER, transientBanner)
+                putExtra(EXTRA_LAN_PORT, lanServerPort)
             }
             handshake.onStartRequested()
             val startResult = runCatching {

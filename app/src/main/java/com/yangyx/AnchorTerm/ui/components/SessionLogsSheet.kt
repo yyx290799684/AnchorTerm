@@ -28,19 +28,26 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.WrapText
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -52,19 +59,28 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +90,8 @@ import androidx.compose.ui.unit.sp
 import com.yangyx.AnchorTerm.R
 import com.yangyx.AnchorTerm.security.SessionLogEntry
 import com.yangyx.AnchorTerm.security.SessionLogger
+import com.yangyx.AnchorTerm.terminal.KeywordHighlightScheme
+import com.yangyx.AnchorTerm.terminal.SecureCrtKeywordHighlighter
 import com.yangyx.AnchorTerm.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,6 +99,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.hypot
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,6 +111,9 @@ fun SessionLogsSheet(
     onDeleteLog: (String) -> Boolean,
     onClearAllLogs: () -> Unit,
     onCopyText: (String) -> Unit,
+    keywordSchemes: List<KeywordHighlightScheme> = emptyList(),
+    defaultKeywordSchemeId: String = "",
+    defaultFontSizeSp: Float = 11.5f,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -107,6 +129,19 @@ fun SessionLogsSheet(
     var isLoadingPreview by remember { mutableStateOf(false) }
     var contentQuery by remember { mutableStateOf("") }
     var filterMatchesOnly by remember { mutableStateOf(false) }
+    var wordWrap by remember { mutableStateOf(false) }
+    var logFontSizeSp by remember(defaultFontSizeSp) {
+        mutableFloatStateOf(defaultFontSizeSp.coerceIn(6f, 24f))
+    }
+    var isPinching by remember { mutableStateOf(false) }
+    var selectedSchemeId by remember(defaultKeywordSchemeId) {
+        mutableStateOf(defaultKeywordSchemeId)
+    }
+    var highlightMenuExpanded by remember { mutableStateOf(false) }
+    val activeScheme = remember(keywordSchemes, selectedSchemeId) {
+        if (selectedSchemeId.isBlank()) null
+        else keywordSchemes.firstOrNull { it.id == selectedSchemeId }
+    }
 
     var pendingDelete by remember { mutableStateOf<SessionLogEntry?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
@@ -415,10 +450,119 @@ fun SessionLogsSheet(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Word wrap toggle pill
+                    val wrapBg = if (wordWrap) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                    val wrapFg = if (wordWrap) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        color = wrapBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { wordWrap = !wordWrap }
+                            .testTag("logs_wrap_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.WrapText,
+                                contentDescription = stringResource(
+                                    if (wordWrap) R.string.terminal_wrap_on else R.string.terminal_wrap_off
+                                ),
+                                tint = wrapFg,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (wordWrap) R.string.terminal_wrap_on else R.string.terminal_wrap_off
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = wrapFg,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // Highlight scheme selector
+                    Box {
+                        IconButton(
+                            onClick = { highlightMenuExpanded = true },
+                            modifier = Modifier.testTag("logs_highlight_toggle")
+                        ) {
+                            Icon(
+                                Icons.Filled.Palette,
+                                contentDescription = stringResource(R.string.keyword_highlight_toolbar),
+                                tint = if (activeScheme != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = highlightMenuExpanded,
+                            onDismissRequest = { highlightMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.keyword_highlight_off)) },
+                                trailingIcon = if (activeScheme == null) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    highlightMenuExpanded = false
+                                    selectedSchemeId = ""
+                                }
+                            )
+                            keywordSchemes.forEach { scheme ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = scheme.name,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    trailingIcon = if (activeScheme?.id == scheme.id) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        highlightMenuExpanded = false
+                                        selectedSchemeId = scheme.id
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    ) {
+                        Text(
+                            text = "${logFontSizeSp.toInt()}sp",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+
                     IconButton(
                         onClick = { onCopyText(previewText) },
                         enabled = previewText.isNotEmpty(),
@@ -535,64 +679,189 @@ fun SessionLogsSheet(
                 } else {
                     val highlightColor = MaterialTheme.colorScheme.primaryContainer
                     val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
-                    val annotated = remember(matchInfo.first, contentQuery, highlightColor, highlightFg) {
+                    val logContainerBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                    val isLightBg = MaterialTheme.colorScheme.surfaceContainerHighest.luminance() > 0.5f
+
+                    val annotated by produceState(
+                        initialValue = AnnotatedString(matchInfo.first),
+                        matchInfo.first,
+                        contentQuery,
+                        activeScheme,
+                        isLightBg,
+                        highlightColor,
+                        highlightFg
+                    ) {
                         val text = matchInfo.first
                         val q = contentQuery.trim()
-                        if (q.isEmpty() || text.isEmpty()) {
-                            buildAnnotatedString { append(text) }
-                        } else {
+                        val scheme = activeScheme
+                        if (text.isEmpty() || (q.isEmpty() && scheme == null)) {
+                            value = AnnotatedString(text)
+                            return@produceState
+                        }
+                        value = withContext(Dispatchers.Default) {
                             buildAnnotatedString {
                                 append(text)
-                                val lowerText = text.lowercase()
-                                val lowerQ = q.lowercase()
-                                var start = 0
-                                var highlighted = 0
-                                while (highlighted < 800) {
-                                    val idx = lowerText.indexOf(lowerQ, start)
-                                    if (idx < 0) break
-                                    addStyle(
-                                        SpanStyle(
-                                            background = highlightColor,
-                                            color = highlightFg,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        idx,
-                                        idx + lowerQ.length
-                                    )
-                                    start = idx + lowerQ.length
-                                    highlighted++
+                                // Apply SecureCRT keyword highlight scheme first
+                                if (scheme != null && scheme.rules.isNotEmpty()) {
+                                    var lineStart = 0
+                                    var lineCount = 0
+                                    val maxChars = 120_000
+                                    while (lineStart < text.length && lineStart < maxChars && lineCount < 5000) {
+                                        val nl = text.indexOf('\n', lineStart)
+                                        val lineEnd = if (nl < 0) text.length else nl
+                                        if (lineEnd > lineStart) {
+                                            val line = text.substring(lineStart, lineEnd)
+                                            val spans = SecureCrtKeywordHighlighter.highlightText(
+                                                lineText = line,
+                                                scheme = scheme,
+                                                lightBackground = isLightBg
+                                            )
+                                            for (s in spans) {
+                                                addStyle(
+                                                    SpanStyle(
+                                                        color = Color(s.argbColor),
+                                                        fontWeight = if (s.isBold) FontWeight.Bold else null
+                                                    ),
+                                                    lineStart + s.start,
+                                                    lineStart + s.end
+                                                )
+                                            }
+                                        }
+                                        lineStart = if (nl < 0) text.length else nl + 1
+                                        lineCount++
+                                    }
+                                }
+                                // Layer search matches on top so query hits remain obvious
+                                if (q.isNotEmpty()) {
+                                    val lowerText = text.lowercase()
+                                    val lowerQ = q.lowercase()
+                                    var start = 0
+                                    var highlighted = 0
+                                    while (highlighted < 800) {
+                                        val idx = lowerText.indexOf(lowerQ, start)
+                                        if (idx < 0) break
+                                        addStyle(
+                                            SpanStyle(
+                                                background = highlightColor,
+                                                color = highlightFg,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            idx,
+                                            idx + lowerQ.length
+                                        )
+                                        start = idx + lowerQ.length
+                                        highlighted++
+                                    }
                                 }
                             }
                         }
                     }
 
+                    val latestFontSizeSp by rememberUpdatedState(logFontSizeSp)
+                    val vScroll = rememberScrollState()
+                    val hScroll = rememberScrollState()
+                    val scrollModifier = if (wordWrap) {
+                        Modifier.verticalScroll(vScroll)
+                    } else {
+                        Modifier
+                            .verticalScroll(vScroll)
+                            .horizontalScroll(hScroll)
+                    }
+
+                    // Two-finger pinch-to-zoom layered outside scrollables using Initial pass
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .padding(bottom = 16.dp)
-                            .background(
-                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .padding(10.dp)
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState())
+                            .background(logContainerBg, RoundedCornerShape(12.dp))
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    var pinchActive = false
+                                    var pinchJustEnded = false
+                                    var pinchStartSpan = 0f
+                                    var pinchStartFontSp = latestFontSizeSp
+                                    try {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.size >= 2) {
+                                                val span = hypot(
+                                                    pressed[1].position.x - pressed[0].position.x,
+                                                    pressed[1].position.y - pressed[0].position.y
+                                                )
+                                                if (!pinchActive) {
+                                                    if (span > 12f) {
+                                                        pinchActive = true
+                                                        pinchStartSpan = span
+                                                        pinchStartFontSp = latestFontSizeSp
+                                                        isPinching = true
+                                                    }
+                                                } else if (pinchStartSpan > 12f && span > 12f) {
+                                                    logFontSizeSp = (pinchStartFontSp * (span / pinchStartSpan)).coerceIn(6f, 24f)
+                                                }
+                                                event.changes.forEach { it.consume() }
+                                            } else {
+                                                if (pinchActive) {
+                                                    pinchActive = false
+                                                    pinchJustEnded = true
+                                                    isPinching = false
+                                                    event.changes.forEach { it.consume() }
+                                                } else if (pinchJustEnded) {
+                                                    event.changes.forEach { it.consume() }
+                                                }
+                                                if (pressed.isEmpty()) break
+                                            }
+                                        }
+                                    } finally {
+                                        if (pinchActive) {
+                                            isPinching = false
+                                        }
+                                    }
+                                }
+                            }
+                            .testTag("logs_preview_container")
                     ) {
-                        if (previewText.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.logs_empty_content),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            SelectionContainer {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(scrollModifier)
+                                .padding(10.dp)
+                        ) {
+                            if (previewText.isEmpty()) {
                                 Text(
-                                    text = annotated,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = stringResource(R.string.logs_empty_content),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                SelectionContainer {
+                                    Text(
+                                        text = annotated,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = logFontSizeSp.sp,
+                                        lineHeight = (logFontSizeSp * 1.38f).sp,
+                                        softWrap = wordWrap,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isPinching) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.terminal_font_size, logFontSizeSp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }

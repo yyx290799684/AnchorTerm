@@ -187,6 +187,7 @@ fun TerminalScreen(
     var shortcutManagerInitialTab by remember { mutableIntStateOf(0) }
     var showPortForwardSheet by remember { mutableStateOf(false) }
     var pendingPasteText by remember { mutableStateOf<String?>(null) }
+    var pendingCloseTab by remember { mutableStateOf<TerminalTab?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf<TerminalSelection?>(null) }
     var isSharingImage by remember { mutableStateOf(false) }
@@ -363,7 +364,16 @@ fun TerminalScreen(
                                         .background(MaterialTheme.colorScheme.primary)
                                 )
                             }
-                            IconButton(onClick = { onCloseTab(tab.tabId) }) {
+                            IconButton(
+                                onClick = {
+                                    if (tab.isActiveConnection) {
+                                        pendingCloseTab = tab
+                                    } else {
+                                        onCloseTab(tab.tabId)
+                                    }
+                                },
+                                modifier = Modifier.testTag("terminal_tab_close_${tab.tabId}")
+                            ) {
                                 Icon(
                                     Icons.Filled.Close,
                                     contentDescription = stringResource(R.string.action_close),
@@ -1142,6 +1152,31 @@ fun TerminalScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingPasteText = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    pendingCloseTab?.let { tabToClose ->
+        val tabLabel = tabToClose.config.name.ifBlank { "${tabToClose.config.host}:${tabToClose.config.port}" }
+        AlertDialog(
+            onDismissRequest = { pendingCloseTab = null },
+            title = { Text(stringResource(R.string.terminal_close_confirm_title)) },
+            text = { Text(stringResource(R.string.terminal_close_confirm_body, tabLabel)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingCloseTab = null
+                        onCloseTab(tabToClose.tabId)
+                    },
+                    modifier = Modifier.testTag("terminal_close_confirm_button")
+                ) {
+                    Text(stringResource(R.string.action_close))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCloseTab = null }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

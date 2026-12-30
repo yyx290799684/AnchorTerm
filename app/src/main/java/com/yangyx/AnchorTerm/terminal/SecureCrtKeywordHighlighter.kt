@@ -573,6 +573,99 @@ object SecureCrtKeywordHighlighter {
         return spans
     }
 
+    data class TextHighlightSpan(
+        val start: Int,
+        val end: Int,
+        val argbColor: Int,
+        val isBold: Boolean
+    )
+
+    /**
+     * Computes non-overlapping highlight spans mapped to character offsets in a plain text line.
+     * Reuses the same boundary checks, match priority, and light-background adaptation as terminal rows.
+     */
+    fun highlightText(
+        lineText: String,
+        scheme: KeywordHighlightScheme,
+        lightBackground: Boolean = false
+    ): List<TextHighlightSpan> {
+        if (lineText.isBlank() || scheme.rules.isEmpty()) return emptyList()
+        val trimmedEnd = min(lineText.trimEnd().length, 2048)
+        if (trimmedEnd == 0) return emptyList()
+        val target = lineText.substring(0, trimmedEnd)
+
+        val candidates = mutableListOf<CandidateMatch>()
+        for ((ruleIdx, rule) in scheme.rules.withIndex()) {
+            val regex = rule.regex ?: continue
+            var match = regex.find(target, 0)
+            var matchCount = 0
+            while (match != null && matchCount < 256) {
+                val start = match.range.first
+                val end = match.range.last + 1
+                if (end > start && passesBoundaryCheck(target, start, end, rule.isRegex)) {
+                    candidates.add(
+                        CandidateMatch(
+                            start = start,
+                            end = end,
+                            ruleIndex = ruleIdx,
+                            argbColor = if (lightBackground) adaptForLightBg(rule.argbColor) else rule.argbColor,
+                            isBold = rule.isBold
+                        )
+                    )
+                    matchCount++
+                }
+                val nextPos = if (end > start) end else start + 1
+                if (nextPos > target.length) break
+                match = regex.find(target, nextPos)
+            }
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        candidates.sortWith(
+            compareByDescending<CandidateMatch> { it.end - it.start }
+                .thenBy { it.ruleIndex }
+                .thenBy { it.start }
+        )
+
+        val colorPerChar = IntArray(target.length)
+        val boldPerChar = BooleanArray(target.length)
+        val claimed = BooleanArray(target.length)
+
+        for (m in candidates) {
+            var overlap = false
+            for (i in m.start until m.end) {
+                if (claimed[i]) {
+                    overlap = true
+                    break
+                }
+            }
+            if (overlap) continue
+            for (i in m.start until m.end) {
+                claimed[i] = true
+                colorPerChar[i] = m.argbColor
+                boldPerChar[i] = m.isBold
+            }
+        }
+
+        val spans = mutableListOf<TextHighlightSpan>()
+        var i = 0
+        while (i < target.length) {
+            if (!claimed[i]) {
+                i++
+                continue
+            }
+            val color = colorPerChar[i]
+            val bold = boldPerChar[i]
+            var j = i + 1
+            while (j < target.length && claimed[j] && colorPerChar[j] == color && boldPerChar[j] == bold) {
+                j++
+            }
+            spans.add(TextHighlightSpan(i, j, color, bold))
+            i = j
+        }
+        return spans
+    }
+
     /**
      * Prevents plain-word keywords (`up`, `in`, `red`, `active`, etc.) from accidentally coloring
      * substrings inside unrelated identifiers (`group`, `interface`, `redistribute`, `inactive`).

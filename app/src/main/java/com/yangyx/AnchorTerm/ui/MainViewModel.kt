@@ -50,7 +50,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,6 +125,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var initialLockEvaluated: Boolean = false
     private var isSystemAuthShowing: Boolean = false
     private var clipboardClearJob: Job? = null
+    private var disconnectBannerText: String = ""
+    private var disconnectBannerJob: Job? = null
 
     val terminalManager = TerminalSessionManager(
         scope = viewModelScope,
@@ -130,6 +134,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sessionLogger = container.sessionLogger,
         onActiveCountChanged = { syncForegroundService() },
         onConnectionLostNotify = { name, reason ->
+            showDisconnectLiveBanner(name)
             if (settings.value.notifyDisconnect) {
                 SessionForegroundService.notifyEvent(
                     app,
@@ -452,6 +457,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _isLocked.value = true
                 }
             }
+        }
+        viewModelScope.launch {
+            lanServer.status
+                .map { it.running to it.port }
+                .distinctUntilChanged()
+                .collect {
+                    syncForegroundService()
+                }
         }
     }
 
@@ -1139,6 +1152,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun defaultConflictPolicy(): ConflictPolicy = settings.value.defaultConflictPolicy
 
+    private fun showDisconnectLiveBanner(deviceName: String) {
+        if (!settings.value.foregroundServiceEnabled) return
+        val label = deviceName.ifBlank { "?" }
+        disconnectBannerText = app.getString(R.string.fgs_disconnected_banner, label)
+        disconnectBannerJob?.cancel()
+        disconnectBannerJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(3000L)
+            disconnectBannerText = ""
+            syncForegroundService()
+        }
+    }
+
     private fun syncForegroundService() {
         val liveDevices = terminalManager.tabs.value
             .filter {
@@ -1159,12 +1184,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         val activeTransfers = fileController.getRunningTransferCount()
-        if (settings.value.foregroundServiceEnabled && (liveDevices.isNotEmpty() || activeTransfers > 0)) {
+        val lanPort = lanServer.status.value.let { if (it.running && it.port > 0) it.port else 0 }
+        val banner = if (settings.value.foregroundServiceEnabled) disconnectBannerText else ""
+        val keepForSessions = settings.value.foregroundServiceEnabled &&
+            (liveDevices.isNotEmpty() || activeTransfers > 0 || banner.isNotBlank())
+        if (keepForSessions || lanPort > 0) {
             SessionForegroundService.startOrUpdate(
-                app,
-                liveDevices.size,
-                activeTransfers,
-                liveDevices
+                context = app,
+                sessions = liveDevices.size,
+                transfers = activeTransfers,
+                devices = liveDevices,
+                transientBanner = banner,
+                lanServerPort = lanPort
             )
         } else {
             SessionForegroundService.stop(app)

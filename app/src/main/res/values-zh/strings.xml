@@ -27,6 +27,11 @@
     <string name="fgs_chip_multi">%1$d台在线</string>
     <string name="fgs_chip_connecting">连接中</string>
     <string name="fgs_chip_reconnecting">重连中</string>
+    <string name="fgs_disconnected_banner">已断开 %1$s</string>
+    <string name="fgs_chip_disconnected">已断开</string>
+    <string name="fgs_lan_title">Web 管理运行中</string>
+    <string name="fgs_lan_text">监听端口 %1$d（锁屏与后台保持连通）</string>
+    <string name="fgs_chip_lan">WEB</string>
     <string name="action_disconnect_all">全部断开</string>
 
     <!-- Common Actions -->
@@ -101,6 +106,8 @@
     <string name="terminal_search_hint">搜索终端缓冲…</string>
     <string name="terminal_paste_confirm_title">确认粘贴</string>
     <string name="terminal_paste_confirm_body">是否将剪贴板中的 %1$d 个字符发送到终端？</string>
+    <string name="terminal_close_confirm_title">关闭会话</string>
+    <string name="terminal_close_confirm_body">当前会话“%1$s”正在连接或已连接，确定要断开并关闭该标签页吗？</string>
     <string name="terminal_network_switched">网络已切换至 %1$s，如连接停滞请点击重连。</string>
     <string name="terminal_logging_on">已开启加密会话日志（自动脱敏敏感行）</string>
     <string name="terminal_logging_off">已暂停会话日志</string>

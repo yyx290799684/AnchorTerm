@@ -27,6 +27,11 @@
     <string name="fgs_chip_multi">%1$d live</string>
     <string name="fgs_chip_connecting">Conn…</string>
     <string name="fgs_chip_reconnecting">Retry</string>
+    <string name="fgs_disconnected_banner">Disconnected %1$s</string>
+    <string name="fgs_chip_disconnected">Off</string>
+    <string name="fgs_lan_title">Web Console Active</string>
+    <string name="fgs_lan_text">Listening on port %1$d (screen-off keep-alive)</string>
+    <string name="fgs_chip_lan">WEB</string>
     <string name="action_disconnect_all">Disconnect All</string>
 
     <!-- Common Actions -->
@@ -101,6 +106,8 @@
     <string name="terminal_search_hint">Search scrollback…</string>
     <string name="terminal_paste_confirm_title">Confirm Paste</string>
     <string name="terminal_paste_confirm_body">Send %1$d characters from clipboard to this terminal?</string>
+    <string name="terminal_close_confirm_title">Close Session</string>
+    <string name="terminal_close_confirm_body">Session \"%1$s\" is connected or connecting. Disconnect and close this tab?</string>
     <string name="terminal_network_switched">Network switched to %1$s. Reconnect active session if stalled.</string>
     <string name="terminal_logging_on">Encrypted session logging enabled (sensitive lines redacted)</string>
     <string name="terminal_logging_off">Session logging paused</string>
