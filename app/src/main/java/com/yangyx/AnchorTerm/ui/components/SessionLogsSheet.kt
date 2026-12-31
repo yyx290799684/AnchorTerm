@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,12 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.WrapText
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -36,6 +40,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -43,9 +49,10 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,10 +63,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +95,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yangyx.AnchorTerm.R
@@ -122,6 +133,10 @@ fun SessionLogsSheet(
     var entries by remember { mutableStateOf<List<SessionLogEntry>>(emptyList()) }
     var isLoadingList by remember { mutableStateOf(true) }
     var listQuery by remember { mutableStateOf("") }
+    var viewMode by remember { mutableStateOf(LogViewMode.LIST) }
+    var selectedDateFilter by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var collapsedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
     var selectedEntry by remember { mutableStateOf<SessionLogEntry?>(null) }
@@ -130,6 +145,7 @@ fun SessionLogsSheet(
     var contentQuery by remember { mutableStateOf("") }
     var filterMatchesOnly by remember { mutableStateOf(false) }
     var wordWrap by remember { mutableStateOf(false) }
+    var isLogFullscreen by remember { mutableStateOf(false) }
     var logFontSizeSp by remember(defaultFontSizeSp) {
         mutableFloatStateOf(defaultFontSizeSp.coerceIn(6f, 24f))
     }
@@ -164,7 +180,10 @@ fun SessionLogsSheet(
     }
 
     LaunchedEffect(selectedEntry) {
-        val target = selectedEntry ?: return@LaunchedEffect
+        val target = selectedEntry ?: run {
+            isLogFullscreen = false
+            return@LaunchedEffect
+        }
         isLoadingPreview = true
         contentQuery = ""
         filterMatchesOnly = false
@@ -172,25 +191,101 @@ fun SessionLogsSheet(
         isLoadingPreview = false
     }
 
-    val filteredEntries = remember(entries, listQuery) {
-        val q = listQuery.trim().lowercase()
-        if (q.isEmpty()) entries
-        else entries.filter {
-            it.displayLabel.lowercase().contains(q) || it.fileName.lowercase().contains(q)
+    val availableDates = remember(entries) {
+        entries.map { LogDateUtils.extractDateKey(it) }.toSet()
+    }
+    val availableYears = remember(availableDates) {
+        availableDates.mapNotNull { it.take(4).toIntOrNull() }.toSet()
+    }
+
+    LaunchedEffect(availableDates) {
+        val current = selectedDateFilter
+        if (current != null && current !in availableDates) {
+            selectedDateFilter = null
         }
     }
 
+    val filteredEntries = remember(entries, listQuery, selectedDateFilter) {
+        val q = listQuery.trim().lowercase()
+        val dateFilter = selectedDateFilter
+        entries.filter { entry ->
+            val matchesQuery = q.isEmpty() ||
+                entry.displayLabel.lowercase().contains(q) ||
+                entry.fileName.lowercase().contains(q)
+            val matchesDate = dateFilter == null || LogDateUtils.extractDateKey(entry) == dateFilter
+            matchesQuery && matchesDate
+        }
+    }
+
+    val diagnosticLabel = stringResource(R.string.logs_diagnostic_badge)
+    val todayLabel = stringResource(R.string.logs_date_today)
+    val yesterdayLabel = stringResource(R.string.logs_date_yesterday)
+
+    val groupedSections = remember(filteredEntries, viewMode, diagnosticLabel, todayLabel, yesterdayLabel) {
+        when (viewMode) {
+            LogViewMode.LIST -> emptyList()
+            LogViewMode.BY_DEVICE -> {
+                filteredEntries
+                    .groupBy { entry -> if (entry.isDiagnostic) "__sys_diag__" else entry.displayLabel }
+                    .map { (key, list) ->
+                        val isDiag = key == "__sys_diag__"
+                        LogGroupSection(
+                            key = "dev_$key",
+                            title = if (isDiag) diagnosticLabel else key,
+                            isDate = false,
+                            isDiagnostic = isDiag,
+                            items = list.sortedByDescending { it.lastModifiedMs },
+                            totalBytes = list.sumOf { it.sizeBytes }
+                        )
+                    }
+                    .sortedWith(
+                        compareBy<LogGroupSection> { it.isDiagnostic }
+                            .thenByDescending { sec -> sec.items.maxOfOrNull { it.lastModifiedMs } ?: 0L }
+                    )
+            }
+            LogViewMode.BY_DATE -> {
+                filteredEntries
+                    .groupBy { entry -> LogDateUtils.extractDateKey(entry) }
+                    .map { (dateKey, list) ->
+                        LogGroupSection(
+                            key = "date_$dateKey",
+                            title = LogDateUtils.formatDateLabel(dateKey, todayLabel, yesterdayLabel),
+                            isDate = true,
+                            isDiagnostic = false,
+                            items = list.sortedByDescending { it.lastModifiedMs },
+                            totalBytes = list.sumOf { it.sizeBytes }
+                        )
+                    }
+                    .sortedByDescending { it.key }
+            }
+        }
+    }
+
+    val hasActiveFilters = listQuery.isNotBlank() || selectedDateFilter != null
     val timeFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US) }
+
+    val fullscreenActive = selectedEntry != null && isLogFullscreen
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        sheetMaxWidth = if (fullscreenActive) Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth,
+        sheetGesturesEnabled = false,
+        dragHandle = null,
+        shape = if (fullscreenActive) RoundedCornerShape(0.dp) else BottomSheetDefaults.ExpandedShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        scrimColor = if (fullscreenActive) MaterialTheme.colorScheme.surfaceContainerLow else BottomSheetDefaults.ScrimColor,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .padding(horizontal = 16.dp)
+                .fillMaxHeight(if (fullscreenActive) 1f else 0.92f)
+                .padding(
+                    start = if (fullscreenActive) 0.dp else 16.dp,
+                    end = if (fullscreenActive) 0.dp else 16.dp,
+                    top = if (fullscreenActive) 0.dp else 12.dp
+                )
         ) {
             val active = selectedEntry
             if (active == null) {
@@ -206,7 +301,11 @@ fun SessionLogsSheet(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = stringResource(R.string.logs_subtitle, entries.size),
+                            text = if (hasActiveFilters) {
+                                stringResource(R.string.logs_subtitle_filtered, filteredEntries.size, entries.size)
+                            } else {
+                                stringResource(R.string.logs_subtitle, entries.size)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -227,6 +326,15 @@ fun SessionLogsSheet(
                             contentDescription = stringResource(R.string.logs_clear_all_title),
                             tint = if (entries.isNotEmpty()) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("logs_close_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_close)
                         )
                     }
                 }
@@ -251,7 +359,68 @@ fun SessionLogsSheet(
                         .testTag("logs_search_input")
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = viewMode == LogViewMode.LIST,
+                        onClick = { viewMode = LogViewMode.LIST },
+                        label = { Text(stringResource(R.string.logs_mode_list)) },
+                        modifier = Modifier.testTag("logs_mode_list")
+                    )
+                    FilterChip(
+                        selected = viewMode == LogViewMode.BY_DEVICE,
+                        onClick = { viewMode = LogViewMode.BY_DEVICE },
+                        label = { Text(stringResource(R.string.logs_mode_device)) },
+                        modifier = Modifier.testTag("logs_mode_device")
+                    )
+                    FilterChip(
+                        selected = viewMode == LogViewMode.BY_DATE,
+                        onClick = { viewMode = LogViewMode.BY_DATE },
+                        label = { Text(stringResource(R.string.logs_mode_date)) },
+                        modifier = Modifier.testTag("logs_mode_date")
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.height(24.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    FilterChip(
+                        selected = selectedDateFilter != null,
+                        enabled = availableDates.isNotEmpty(),
+                        onClick = { showDatePicker = true },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.CalendarToday,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(selectedDateFilter ?: stringResource(R.string.logs_filter_date))
+                        },
+                        modifier = Modifier.testTag("logs_date_filter_chip")
+                    )
+                    if (selectedDateFilter != null) {
+                        IconButton(
+                            onClick = { selectedDateFilter = null },
+                            modifier = Modifier.testTag("logs_clear_date_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.logs_clear_date),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
 
                 when {
                     isLoadingList -> {
@@ -292,7 +461,38 @@ fun SessionLogsSheet(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                } else if (hasActiveFilters) {
+                                    TextButton(
+                                        onClick = {
+                                            listQuery = ""
+                                            selectedDateFilter = null
+                                        },
+                                        modifier = Modifier.testTag("logs_clear_filters_button")
+                                    ) {
+                                        Text(stringResource(R.string.logs_clear_filters))
+                                    }
                                 }
+                            }
+                        }
+                    }
+                    viewMode == LogViewMode.LIST -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(filteredEntries, key = { it.fileName }) { entry ->
+                                LogEntryCard(
+                                    entry = entry,
+                                    timeFormatter = timeFormatter,
+                                    onOpen = { selectedEntry = entry },
+                                    onExport = {
+                                        pendingExportFileName = entry.fileName
+                                        exportLauncher.launch(SessionLogger.plainLogFileName(entry.fileName))
+                                    },
+                                    onShare = { onShareLog(entry.fileName) },
+                                    onDelete = { pendingDelete = entry }
+                                )
                             }
                         }
                     }
@@ -302,108 +502,35 @@ fun SessionLogsSheet(
                             contentPadding = PaddingValues(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(filteredEntries, key = { it.fileName }) { entry ->
-                                Card(
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                                    ),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { selectedEntry = entry }
-                                        .testTag("log_entry_card_${entry.fileName}")
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Description,
-                                                contentDescription = null,
-                                                tint = if (entry.isDiagnostic) {
-                                                    MaterialTheme.colorScheme.tertiary
-                                                } else {
-                                                    MaterialTheme.colorScheme.primary
-                                                },
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Text(
-                                                text = if (entry.isDiagnostic) {
-                                                    stringResource(R.string.logs_diagnostic_badge)
-                                                } else {
-                                                    entry.displayLabel
-                                                },
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (entry.isDiagnostic) {
-                                                Surface(
-                                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "SYS",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                }
+                            groupedSections.forEach { section ->
+                                val expanded = section.key !in collapsedGroups
+                                item(key = "hdr_${section.key}") {
+                                    LogGroupHeaderCard(
+                                        section = section,
+                                        expanded = expanded,
+                                        onToggle = {
+                                            collapsedGroups = if (expanded) {
+                                                collapsedGroups + section.key
+                                            } else {
+                                                collapsedGroups - section.key
                                             }
                                         }
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = entry.fileName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (expanded) {
+                                    items(section.items, key = { "${section.key}_${it.fileName}" }) { entry ->
+                                        LogEntryCard(
+                                            entry = entry,
+                                            timeFormatter = timeFormatter,
+                                            onOpen = { selectedEntry = entry },
+                                            onExport = {
+                                                pendingExportFileName = entry.fileName
+                                                exportLauncher.launch(SessionLogger.plainLogFileName(entry.fileName))
+                                            },
+                                            onShare = { onShareLog(entry.fileName) },
+                                            onDelete = { pendingDelete = entry },
+                                            modifier = Modifier.padding(start = 12.dp)
                                         )
-                                        Spacer(Modifier.height(2.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = "${SessionLogger.formatLogSize(entry.sizeBytes)} · ${timeFormatter.format(Date(entry.lastModifiedMs))}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(1f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    pendingExportFileName = entry.fileName
-                                                    exportLauncher.launch(SessionLogger.plainLogFileName(entry.fileName))
-                                                }
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.Download,
-                                                    contentDescription = stringResource(R.string.logs_export_plain),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            IconButton(onClick = { onShareLog(entry.fileName) }) {
-                                                Icon(
-                                                    Icons.Filled.Share,
-                                                    contentDescription = stringResource(R.string.logs_share_plain),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            IconButton(onClick = { pendingDelete = entry }) {
-                                                Icon(
-                                                    Icons.Filled.Delete,
-                                                    contentDescription = stringResource(R.string.action_delete),
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -412,8 +539,38 @@ fun SessionLogsSheet(
                 }
             } else {
                 // Detail / Preview Mode
-                BackHandler { selectedEntry = null }
+                BackHandler {
+                    if (isLogFullscreen) isLogFullscreen = false else selectedEntry = null
+                }
 
+                val matchInfo = remember(previewText, contentQuery, filterMatchesOnly) {
+                    val q = contentQuery.trim()
+                    if (q.isEmpty()) {
+                        Pair(previewText, 0)
+                    } else {
+                        val lines = previewText.lines()
+                        val lowerQ = q.lowercase()
+                        var count = 0
+                        val filtered = buildList {
+                            for (line in lines) {
+                                val lower = line.lowercase()
+                                var start = 0
+                                var lineHits = 0
+                                while (true) {
+                                    val idx = lower.indexOf(lowerQ, start)
+                                    if (idx < 0) break
+                                    lineHits++
+                                    start = idx + lowerQ.length
+                                }
+                                count += lineHits
+                                if (!filterMatchesOnly || lineHits > 0) add(line)
+                            }
+                        }
+                        Pair(filtered.joinToString("\n"), count)
+                    }
+                }
+
+                if (!isLogFullscreen) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -445,6 +602,15 @@ fun SessionLogsSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("logs_preview_close_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_close)
                         )
                     }
                 }
@@ -597,33 +763,6 @@ fun SessionLogsSheet(
                     }
                 }
 
-                val matchInfo = remember(previewText, contentQuery, filterMatchesOnly) {
-                    val q = contentQuery.trim()
-                    if (q.isEmpty()) {
-                        Pair(previewText, 0)
-                    } else {
-                        val lines = previewText.lines()
-                        val lowerQ = q.lowercase()
-                        var count = 0
-                        val filtered = buildList {
-                            for (line in lines) {
-                                val lower = line.lowercase()
-                                var start = 0
-                                var lineHits = 0
-                                while (true) {
-                                    val idx = lower.indexOf(lowerQ, start)
-                                    if (idx < 0) break
-                                    lineHits++
-                                    start = idx + lowerQ.length
-                                }
-                                count += lineHits
-                                if (!filterMatchesOnly || lineHits > 0) add(line)
-                            }
-                        }
-                        Pair(filtered.joinToString("\n"), count)
-                    }
-                }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -666,6 +805,7 @@ fun SessionLogsSheet(
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(8.dp))
+                }
 
                 if (isLoadingPreview) {
                     Box(
@@ -771,8 +911,12 @@ fun SessionLogsSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(bottom = 16.dp)
-                            .background(logContainerBg, RoundedCornerShape(12.dp))
+                            .padding(bottom = if (isLogFullscreen) 0.dp else 16.dp)
+                            .background(
+                                logContainerBg,
+                                RoundedCornerShape(if (isLogFullscreen) 0.dp else 12.dp)
+                            )
+                            .then(if (isLogFullscreen) Modifier.displayCutoutPadding() else Modifier)
                             .pointerInput(Unit) {
                                 awaitEachGesture {
                                     var pinchActive = false
@@ -856,13 +1000,45 @@ fun SessionLogsSheet(
                             }
                         }
 
+                        // Floating fullscreen toggle button matching TerminalScreen
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                alpha = if (isLogFullscreen) 0.65f else 0.78f
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .testTag("logs_fullscreen_toggle")
+                        ) {
+                            IconButton(onClick = { isLogFullscreen = !isLogFullscreen }) {
+                                Icon(
+                                    imageVector = if (isLogFullscreen) {
+                                        Icons.Filled.FullscreenExit
+                                    } else {
+                                        Icons.Filled.Fullscreen
+                                    },
+                                    contentDescription = stringResource(
+                                        if (isLogFullscreen) R.string.terminal_exit_fullscreen
+                                        else R.string.terminal_fullscreen
+                                    ),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
                         if (isPinching) {
                             Surface(
                                 color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(10.dp)
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 10.dp)
                             ) {
                                 Text(
                                     text = stringResource(R.string.terminal_font_size, logFontSizeSp),
@@ -937,5 +1113,70 @@ fun SessionLogsSheet(
                 }
             }
         )
+    }
+
+    if (showDatePicker) {
+        val selectableDates = remember(availableDates, availableYears) {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    return LogDateUtils.utcMillisToDateKey(utcTimeMillis) in availableDates
+                }
+
+                override fun isSelectableYear(year: Int): Boolean {
+                    return availableYears.isEmpty() || year in availableYears
+                }
+            }
+        }
+        val initialSelected = selectedDateFilter
+            ?.takeIf { it in availableDates }
+            ?.let { LogDateUtils.dateKeyToUtcMillis(it) }
+        val initialDisplayed = initialSelected
+            ?: availableDates.maxOrNull()?.let { LogDateUtils.dateKeyToUtcMillis(it) }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialSelected,
+            initialDisplayedMonthMillis = initialDisplayed,
+            selectableDates = selectableDates
+        )
+        val pickedDateKey = datePickerState.selectedDateMillis?.let {
+            LogDateUtils.utcMillisToDateKey(it)
+        }
+        val canConfirm = pickedDateKey != null && pickedDateKey in availableDates
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (canConfirm) {
+                            selectedDateFilter = pickedDateKey
+                        }
+                        showDatePicker = false
+                    },
+                    enabled = canConfirm,
+                    modifier = Modifier.testTag("logs_date_picker_confirm")
+                ) {
+                    Text(stringResource(R.string.action_confirm))
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (selectedDateFilter != null) {
+                        TextButton(
+                            onClick = {
+                                selectedDateFilter = null
+                                showDatePicker = false
+                            },
+                            modifier = Modifier.testTag("logs_date_picker_clear")
+                        ) {
+                            Text(stringResource(R.string.logs_clear_date))
+                        }
+                    }
+                    TextButton(onClick = { showDatePicker = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
     }
 }

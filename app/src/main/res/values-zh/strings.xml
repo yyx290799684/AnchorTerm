@@ -207,6 +207,18 @@
     <string name="files_name_hint">名称</string>
     <string name="files_clear_finished">清理已完成</string>
     <string name="files_saf_hint">本地文件通过 Android SAF 系统选择器访问，不申请广泛存储权限。</string>
+    <string name="files_add_tab">添加主机</string>
+    <string name="files_tab_open_hint">已打开</string>
+    <string name="files_tab_disconnected">已断开与 %1$s 的连接</string>
+    <string name="files_close_tab_title">关闭文件标签页？</string>
+    <string name="files_close_tab_body">“%1$s”仍有 %2$d 个正在进行的传输任务，关闭将取消这些任务。</string>
+    <string name="files_no_sessions">暂无已保存的 SSH/SFTP/FTP 会话</string>
+    <string name="files_policy_ask">每次询问</string>
+    <string name="files_policy_overwrite">覆盖</string>
+    <string name="files_policy_skip">跳过</string>
+    <string name="files_policy_rename">重命名</string>
+    <string name="files_conflict_title">文件已存在</string>
+    <string name="files_conflict_body">“%2$s”中已存在同名文件“%1$s”，请选择处理方式。</string>
 
     <!-- Keys & Known Hosts -->
     <string name="keys_title">账号与密钥</string>
@@ -427,6 +439,16 @@
     <string name="logs_delete_body">确定永久删除“%1$s”吗？</string>
     <string name="logs_clear_all_title">清空全部日志？</string>
     <string name="logs_clear_all_body">确定永久删除本机所有加密的会话日志和诊断日志吗？</string>
+    <string name="logs_mode_list">列表</string>
+    <string name="logs_mode_device">按设备</string>
+    <string name="logs_mode_date">按日期</string>
+    <string name="logs_filter_date">筛选日期</string>
+    <string name="logs_clear_date">清除日期</string>
+    <string name="logs_clear_filters">清除筛选</string>
+    <string name="logs_group_summary">%1$d 个文件 · %2$s</string>
+    <string name="logs_subtitle_filtered">显示 %1$d / %2$d 个日志文件</string>
+    <string name="logs_date_today">今天</string>
+    <string name="logs_date_yesterday">昨天</string>
     <string name="action_refresh">刷新</string>
 
     <!-- Password Retry Prompt -->

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,12 +19,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -39,8 +45,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,22 +82,33 @@ import com.yangyx.AnchorTerm.model.TransferDirection
 import com.yangyx.AnchorTerm.model.TransferStatus
 import com.yangyx.AnchorTerm.ui.FileBrowserState
 import com.yangyx.AnchorTerm.ui.FileSortMode
+import com.yangyx.AnchorTerm.ui.FileTab
+import com.yangyx.AnchorTerm.ui.UploadConflictPrompt
 import com.yangyx.AnchorTerm.ui.theme.JetBrainsMonoFontFamily
 import kotlin.math.roundToInt
 
 @Composable
 fun FilesScreen(
     browserState: FileBrowserState,
+    tabs: List<FileTab>,
+    activeTabId: String?,
     fileCapableSessions: List<SessionConfig>,
     transfers: List<TransferRecordEntity>,
     conflictPolicy: ConflictPolicy,
+    conflictPrompt: UploadConflictPrompt?,
     onConnectSession: (SessionConfig) -> Unit,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onReconnectTab: (String) -> Unit,
+    runningTransferCountForTab: (String) -> Int,
+    findOpenTabId: (SessionConfig) -> String?,
     onNavigateDir: (String) -> Unit,
     onNavigateUp: () -> Unit,
     onRefresh: () -> Unit,
     onToggleHidden: () -> Unit,
     onSetSortMode: (FileSortMode) -> Unit,
     onChangeConflictPolicy: (ConflictPolicy) -> Unit,
+    onResolveConflict: (String, ConflictPolicy?) -> Unit,
     onCreateDir: (String) -> Unit,
     onRenameFile: (RemoteFile, String) -> Unit,
     onDeleteFile: (RemoteFile) -> Unit,
@@ -105,6 +124,7 @@ fun FilesScreen(
     var renameText by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<RemoteFile?>(null) }
     var pendingDownloadTarget by remember { mutableStateOf<RemoteFile?>(null) }
+    var pendingCloseTab by remember { mutableStateOf<FileTab?>(null) }
 
     val uploadLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -128,11 +148,24 @@ fun FilesScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 RemotePane(
                     browserState = browserState,
+                    tabs = tabs,
+                    activeTabId = activeTabId,
                     fileCapableSessions = fileCapableSessions,
                     conflictPolicy = conflictPolicy,
                     serverMenuOpen = serverMenuOpen,
                     onServerMenuChange = { serverMenuOpen = it },
                     onConnectSession = onConnectSession,
+                    onSelectTab = onSelectTab,
+                    onRequestCloseTab = { tab ->
+                        if (runningTransferCountForTab(tab.tabId) > 0) {
+                            pendingCloseTab = tab
+                        } else {
+                            onCloseTab(tab.tabId)
+                        }
+                    },
+                    onReconnectTab = onReconnectTab,
+                    runningTransferCountForTab = runningTransferCountForTab,
+                    findOpenTabId = findOpenTabId,
                     onNavigateDir = onNavigateDir,
                     onNavigateUp = onNavigateUp,
                     onRefresh = onRefresh,
@@ -167,11 +200,24 @@ fun FilesScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 RemotePane(
                     browserState = browserState,
+                    tabs = tabs,
+                    activeTabId = activeTabId,
                     fileCapableSessions = fileCapableSessions,
                     conflictPolicy = conflictPolicy,
                     serverMenuOpen = serverMenuOpen,
                     onServerMenuChange = { serverMenuOpen = it },
                     onConnectSession = onConnectSession,
+                    onSelectTab = onSelectTab,
+                    onRequestCloseTab = { tab ->
+                        if (runningTransferCountForTab(tab.tabId) > 0) {
+                            pendingCloseTab = tab
+                        } else {
+                            onCloseTab(tab.tabId)
+                        }
+                    },
+                    onReconnectTab = onReconnectTab,
+                    runningTransferCountForTab = runningTransferCountForTab,
+                    findOpenTabId = findOpenTabId,
                     onNavigateDir = onNavigateDir,
                     onNavigateUp = onNavigateUp,
                     onRefresh = onRefresh,
@@ -286,16 +332,94 @@ fun FilesScreen(
             }
         )
     }
+
+    pendingCloseTab?.let { targetTab ->
+        val activeCount = runningTransferCountForTab(targetTab.tabId)
+        val tabLabel = targetTab.state.activeSession?.let { s ->
+            s.name.ifBlank { "${s.host}:${s.port}" }
+        }.orEmpty()
+        AlertDialog(
+            onDismissRequest = { pendingCloseTab = null },
+            title = { Text(stringResource(R.string.files_close_tab_title)) },
+            text = { Text(stringResource(R.string.files_close_tab_body, tabLabel, activeCount)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCloseTab(targetTab.tabId)
+                        pendingCloseTab = null
+                    },
+                    modifier = Modifier.testTag("files_close_tab_confirm_button")
+                ) {
+                    Text(stringResource(R.string.action_close))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCloseTab = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    conflictPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { onResolveConflict(prompt.id, null) },
+            title = { Text(stringResource(R.string.files_conflict_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.files_conflict_body, prompt.fileName, prompt.remoteDir),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Button(
+                        onClick = { onResolveConflict(prompt.id, ConflictPolicy.OVERWRITE) },
+                        modifier = Modifier.fillMaxWidth().testTag("files_conflict_overwrite_button")
+                    ) {
+                        Text(stringResource(R.string.files_policy_overwrite))
+                    }
+                    FilledTonalButton(
+                        onClick = { onResolveConflict(prompt.id, ConflictPolicy.RENAME) },
+                        modifier = Modifier.fillMaxWidth().testTag("files_conflict_rename_button")
+                    ) {
+                        Text(stringResource(R.string.files_policy_rename))
+                    }
+                    OutlinedButton(
+                        onClick = { onResolveConflict(prompt.id, ConflictPolicy.SKIP) },
+                        modifier = Modifier.fillMaxWidth().testTag("files_conflict_skip_button")
+                    ) {
+                        Text(stringResource(R.string.files_policy_skip))
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { onResolveConflict(prompt.id, null) },
+                    modifier = Modifier.testTag("files_conflict_cancel_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun RemotePane(
     browserState: FileBrowserState,
+    tabs: List<FileTab>,
+    activeTabId: String?,
     fileCapableSessions: List<SessionConfig>,
     conflictPolicy: ConflictPolicy,
     serverMenuOpen: Boolean,
     onServerMenuChange: (Boolean) -> Unit,
     onConnectSession: (SessionConfig) -> Unit,
+    onSelectTab: (String) -> Unit,
+    onRequestCloseTab: (FileTab) -> Unit,
+    onReconnectTab: (String) -> Unit,
+    runningTransferCountForTab: (String) -> Int,
+    findOpenTabId: (SessionConfig) -> String?,
     onNavigateDir: (String) -> Unit,
     onNavigateUp: () -> Unit,
     onRefresh: () -> Unit,
@@ -318,26 +442,70 @@ private fun RemotePane(
             Text(
                 text = stringResource(R.string.files_title),
                 style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
             Box {
                 OutlinedButton(
                     onClick = { onServerMenuChange(true) },
                     modifier = Modifier.testTag("files_select_server_button")
                 ) {
+                    if (tabs.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Text(
-                        text = browserState.activeSession?.name ?: stringResource(R.string.files_select_server),
+                        text = stringResource(
+                            if (tabs.isEmpty()) R.string.files_select_server else R.string.files_add_tab
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 DropdownMenu(expanded = serverMenuOpen, onDismissRequest = { onServerMenuChange(false) }) {
                     if (fileCapableSessions.isEmpty()) {
-                        DropdownMenuItem(text = { Text("No SSH/SFTP/FTP sessions saved") }, onClick = { onServerMenuChange(false) })
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.files_no_sessions)) },
+                            onClick = { onServerMenuChange(false) }
+                        )
                     } else {
                         fileCapableSessions.forEach { s ->
+                            val openTabId = findOpenTabId(s)
+                            val openTab = if (openTabId != null) tabs.firstOrNull { it.tabId == openTabId } else null
                             DropdownMenuItem(
-                                text = { Text("${s.name} (${s.protocol.displayName})") },
+                                text = {
+                                    Text(
+                                        text = "${s.name.ifBlank { "${s.host}:${s.port}" }} (${s.protocol.displayName})",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (openTab != null) {
+                                    {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(connectionDotColor(openTab.state.connectionState))
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.files_tab_open_hint),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                } else null,
                                 onClick = {
                                     onServerMenuChange(false)
                                     onConnectSession(s)
@@ -347,6 +515,17 @@ private fun RemotePane(
                     }
                 }
             }
+        }
+
+        if (tabs.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            FileTabStrip(
+                tabs = tabs,
+                activeTabId = activeTabId,
+                runningTransferCountForTab = runningTransferCountForTab,
+                onSelectTab = onSelectTab,
+                onRequestCloseTab = onRequestCloseTab
+            )
         }
 
         Spacer(Modifier.height(6.dp))
@@ -399,17 +578,31 @@ private fun RemotePane(
 
             Spacer(Modifier.height(8.dp))
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ConflictPolicy.entries.forEach { policy ->
-                    FilterChip(
-                        selected = conflictPolicy == policy,
-                        onClick = { onChangeConflictPolicy(policy) },
-                        label = { Text(policy.name.lowercase().replaceFirstChar { it.uppercase() }) }
-                    )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ConflictPolicy.entries.forEach { policy ->
+                        FilterChip(
+                            selected = conflictPolicy == policy,
+                            onClick = { onChangeConflictPolicy(policy) },
+                            label = {
+                                Text(
+                                    text = policy.label(),
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.testTag("files_policy_${policy.name.lowercase()}")
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f))
                 TextButton(onClick = {
                     val next = when (browserState.sortMode) {
                         FileSortMode.NAME -> FileSortMode.SIZE
@@ -453,6 +646,39 @@ private fun RemotePane(
                     CircularProgressIndicator()
                 }
             }
+            browserState.activeSession != null &&
+                (browserState.connectionState == ConnectionState.ERROR ||
+                    browserState.connectionState == ConnectionState.DISCONNECTED) -> {
+                val hostLabel = browserState.activeSession.name.ifBlank {
+                    "${browserState.activeSession.host}:${browserState.activeSession.port}"
+                }
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.files_tab_disconnected, hostLabel),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (activeTabId != null) {
+                            Button(
+                                onClick = { onReconnectTab(activeTabId) },
+                                modifier = Modifier.testTag("files_reconnect_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_reconnect))
+                            }
+                        }
+                    }
+                }
+            }
             browserState.activeSession == null || browserState.connectionState != ConnectionState.CONNECTED -> {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text(
@@ -485,6 +711,94 @@ private fun RemotePane(
                             onRename = { onRenameClick(file) },
                             onDelete = { onDeleteClick(file) }
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun connectionDotColor(state: ConnectionState) = when (state) {
+    ConnectionState.CONNECTED -> MaterialTheme.colorScheme.secondary
+    ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> MaterialTheme.colorScheme.tertiary
+    ConnectionState.ERROR -> MaterialTheme.colorScheme.error
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+@Composable
+private fun FileTabStrip(
+    tabs: List<FileTab>,
+    activeTabId: String?,
+    runningTransferCountForTab: (String) -> Int,
+    onSelectTab: (String) -> Unit,
+    onRequestCloseTab: (FileTab) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(tabs, key = { it.tabId }) { tab ->
+                val selected = tab.tabId == activeTabId
+                val dotColor = connectionDotColor(tab.state.connectionState)
+                val label = tab.state.activeSession?.let { s ->
+                    s.name.ifBlank { "${s.host}:${s.port}" }
+                }.orEmpty()
+                val hasActiveTransfer = runningTransferCountForTab(tab.tabId) > 0
+                Surface(
+                    onClick = { onSelectTab(tab.tabId) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    modifier = Modifier.testTag("files_tab_${tab.tabId}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 140.dp)
+                        )
+                        if (hasActiveTransfer && !selected) {
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRequestCloseTab(tab) },
+                            modifier = Modifier.testTag("files_tab_close_${tab.tabId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -632,6 +946,14 @@ private fun TransferQueuePane(
             }
         }
     }
+}
+
+@Composable
+private fun ConflictPolicy.label(): String = when (this) {
+    ConflictPolicy.ASK -> stringResource(R.string.files_policy_ask)
+    ConflictPolicy.OVERWRITE -> stringResource(R.string.files_policy_overwrite)
+    ConflictPolicy.SKIP -> stringResource(R.string.files_policy_skip)
+    ConflictPolicy.RENAME -> stringResource(R.string.files_policy_rename)
 }
 
 private fun formatBytes(bytes: Long): String {

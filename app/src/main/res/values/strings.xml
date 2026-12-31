@@ -207,6 +207,18 @@
     <string name="files_name_hint">Name</string>
     <string name="files_clear_finished">Clear Finished</string>
     <string name="files_saf_hint">Local files use Android System File Picker (no broad storage permission requested).</string>
+    <string name="files_add_tab">Add Host</string>
+    <string name="files_tab_open_hint">Open</string>
+    <string name="files_tab_disconnected">Disconnected from %1$s</string>
+    <string name="files_close_tab_title">Close File Tab?</string>
+    <string name="files_close_tab_body">\"%1$s\" still has %2$d active transfer(s). Closing this tab will cancel them.</string>
+    <string name="files_no_sessions">No SSH/SFTP/FTP sessions saved</string>
+    <string name="files_policy_ask">Ask</string>
+    <string name="files_policy_overwrite">Overwrite</string>
+    <string name="files_policy_skip">Skip</string>
+    <string name="files_policy_rename">Rename</string>
+    <string name="files_conflict_title">File Already Exists</string>
+    <string name="files_conflict_body">\"%1$s\" already exists in \"%2$s\". Choose how to handle it.</string>
 
     <!-- Keys & Known Hosts -->
     <string name="keys_title">Vault &amp; Trust</string>
@@ -427,6 +439,16 @@
     <string name="logs_delete_body">Permanently delete \"%1$s\"?</string>
     <string name="logs_clear_all_title">Clear All Logs?</string>
     <string name="logs_clear_all_body">Permanently delete all encrypted session and diagnostic logs from this device?</string>
+    <string name="logs_mode_list">List</string>
+    <string name="logs_mode_device">By Device</string>
+    <string name="logs_mode_date">By Date</string>
+    <string name="logs_filter_date">Filter date</string>
+    <string name="logs_clear_date">Clear date</string>
+    <string name="logs_clear_filters">Clear filters</string>
+    <string name="logs_group_summary">%1$d file(s) · %2$s</string>
+    <string name="logs_subtitle_filtered">Showing %1$d of %2$d log file(s)</string>
+    <string name="logs_date_today">Today</string>
+    <string name="logs_date_yesterday">Yesterday</string>
     <string name="action_refresh">Refresh</string>
 
     <!-- Password Retry Prompt -->

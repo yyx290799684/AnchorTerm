@@ -117,6 +117,7 @@ class TerminalEmulator(
 
     private var version = 0
     private val pendingLogLine = StringBuilder()
+    private var unloggedStartRow = 0
 
     // Parser state
     private enum class ParseState { GROUND, ESC, ESC_INTERMEDIATE, CSI, OSC, OSC_ESC }
@@ -157,6 +158,7 @@ class TerminalEmulator(
     fun clearAll() {
         synchronized(lock) {
             pendingLogLine.setLength(0)
+            unloggedStartRow = 0
             scrollback.clear()
             scrollbackWrapped.clear()
             activeScreen = createScreen(rows, cols)
@@ -190,7 +192,11 @@ class TerminalEmulator(
                             scrollback.removeFirst()
                             if (scrollbackWrapped.isNotEmpty()) scrollbackWrapped.removeFirst()
                         }
-                        emitLogRow(line, wrapped)
+                        if (unloggedStartRow > 0) {
+                            unloggedStartRow--
+                        } else {
+                            emitLogRow(line, wrapped)
+                        }
                     }
                 }
                 primaryScreen = primaryResized.screen
@@ -199,7 +205,9 @@ class TerminalEmulator(
                 cursorRow = (cursorRow - rowShift).coerceIn(0, safeRows - 1)
                 cursorCol = cursorCol.coerceIn(0, safeCols - 1)
             } else {
-                flushPendingLogLineLocked()
+                if (!usingAltScreen && pendingLogLine.isNotEmpty()) {
+                    flushPendingLogLineOnlyLocked()
+                }
                 val reflowed = reflowPrimaryAndScrollback(safeRows, safeCols)
                 scrollback.clear()
                 scrollbackWrapped.clear()
@@ -210,6 +218,10 @@ class TerminalEmulator(
                 primaryScreen = reflowed.screen
                 primaryWrapped = reflowed.wrapped
                 if (!usingAltScreen) {
+                    for ((line, wrapped) in reflowed.newlyEvictedUnlogged) {
+                        emitLogRow(line, wrapped)
+                    }
+                    unloggedStartRow = reflowed.unloggedStartRow.coerceIn(0, safeRows)
                     cursorRow = reflowed.cursorRow.coerceIn(0, safeRows - 1)
                     cursorCol = reflowed.cursorCol.coerceIn(0, safeCols - 1)
                 } else {
@@ -694,6 +706,7 @@ class TerminalEmulator(
     private fun lineFeed(isSoftWrap: Boolean = false) {
         if (!isSoftWrap) {
             activeWrapped[cursorRow] = false
+            commitCompletedRowsUpTo(cursorRow)
         }
         if (cursorRow == scrollBottom) {
             scrollUp(scrollTop, scrollBottom, 1, addToScrollback = !usingAltScreen && scrollTop == 0)
@@ -713,7 +726,11 @@ class TerminalEmulator(
                     scrollback.removeFirst()
                     if (scrollbackWrapped.isNotEmpty()) scrollbackWrapped.removeFirst()
                 }
-                emitLogRow(evicted, wasWrapped)
+                if (unloggedStartRow > 0) {
+                    unloggedStartRow--
+                } else {
+                    emitLogRow(evicted, wasWrapped)
+                }
             }
             for (r in top until bottom) {
                 activeScreen[r] = activeScreen[r + 1]
@@ -752,6 +769,7 @@ class TerminalEmulator(
                 }
             }
             2 -> {
+                if (!usingAltScreen) unloggedStartRow = 0
                 for (r in 0 until rows) {
                     activeScreen[r] = createEmptyLine(cols, currentStyle)
                     activeWrapped[r] = false
@@ -759,6 +777,7 @@ class TerminalEmulator(
             }
             3 -> {
                 pendingLogLine.setLength(0)
+                if (!usingAltScreen) unloggedStartRow = 0
                 scrollback.clear()
                 scrollbackWrapped.clear()
                 for (r in 0 until rows) {
@@ -856,7 +875,9 @@ class TerminalEmulator(
         val screen: Array<Array<TermCell>>,
         val wrapped: BooleanArray,
         val cursorRow: Int,
-        val cursorCol: Int
+        val cursorCol: Int,
+        val unloggedStartRow: Int,
+        val newlyEvictedUnlogged: List<Pair<Array<TermCell>, Boolean>>
     )
 
     /**
@@ -900,9 +921,18 @@ class TerminalEmulator(
         val emitted = ArrayList<Pair<Array<TermCell>, Boolean>>(rawTotal)
         var mappedCursorRow = 0
         var mappedCursorCol = 0
+        val firstUnloggedRaw = if (!usingAltScreen) {
+            (sbList.size + unloggedStartRow).coerceIn(0, rawTotal)
+        } else {
+            rawTotal
+        }
+        var mappedUnloggedRow = -1
 
         var r = 0
         while (r <= lastContentRow && r < rawTotal) {
+            if (mappedUnloggedRow == -1 && r >= firstUnloggedRaw) {
+                mappedUnloggedRow = emitted.size
+            }
             val group = ArrayList<Array<TermCell>>()
             val startR = r
             var cursorOffsetInGroup = -1
@@ -980,9 +1010,19 @@ class TerminalEmulator(
             emitted.add(createEmptyLine(newCols, TermStyle.DEFAULT) to false)
         }
 
+        if (mappedUnloggedRow == -1) {
+            mappedUnloggedRow = emitted.size
+        }
+
         val screenStart = (emitted.size - newRows).coerceAtLeast(0)
         val sbStart = (screenStart - maxScrollback).coerceAtLeast(0)
         val sbRows = if (screenStart > sbStart) emitted.subList(sbStart, screenStart).toList() else emptyList()
+        val newlyEvictedUnlogged = if (!usingAltScreen && mappedUnloggedRow < screenStart) {
+            emitted.subList(mappedUnloggedRow.coerceAtLeast(0), screenStart).toList()
+        } else {
+            emptyList()
+        }
+        val finalUnloggedStartRow = (mappedUnloggedRow - screenStart).coerceIn(0, newRows)
 
         val nextScreen = createScreen(newRows, newCols)
         val nextWrapped = BooleanArray(newRows)
@@ -994,7 +1034,15 @@ class TerminalEmulator(
         }
         val finalCursorRow = (mappedCursorRow - screenStart).coerceIn(0, newRows - 1)
         val finalCursorCol = mappedCursorCol.coerceIn(0, newCols - 1)
-        return ReflowResult(sbRows, nextScreen, nextWrapped, finalCursorRow, finalCursorCol)
+        return ReflowResult(
+            scrollbackRows = sbRows,
+            screen = nextScreen,
+            wrapped = nextWrapped,
+            cursorRow = finalCursorRow,
+            cursorCol = finalCursorCol,
+            unloggedStartRow = finalUnloggedStartRow,
+            newlyEvictedUnlogged = newlyEvictedUnlogged
+        )
     }
 
     private fun createScreen(r: Int, c: Int): Array<Array<TermCell>> =
@@ -1037,12 +1085,45 @@ class TerminalEmulator(
         }
     }
 
-    private fun flushPendingLogLineLocked() {
+    private fun commitCompletedRowsUpTo(endRow: Int) {
+        if (onLineCommitted == null || usingAltScreen || scrollTop != 0) return
+        val safeEnd = endRow.coerceAtMost(rows - 1)
+        var r = unloggedStartRow.coerceAtLeast(0)
+        if (r > safeEnd) return
+        while (r <= safeEnd) {
+            emitLogRow(primaryScreen[r], primaryWrapped[r])
+            r++
+        }
+        unloggedStartRow = safeEnd + 1
+    }
+
+    private fun flushPendingLogLineOnlyLocked() {
         val callback = onLineCommitted ?: return
         if (pendingLogLine.isEmpty()) return
         val full = pendingLogLine.toString().trimEnd()
         pendingLogLine.setLength(0)
         callback.invoke(full)
+    }
+
+    private fun flushPendingLogLineLocked() {
+        val callback = onLineCommitted ?: return
+        if (!usingAltScreen && scrollTop == 0) {
+            val lastContentRow = primaryScreen.indexOfLast { row ->
+                row.any { it.width > 0 && it.char != " " }
+            }
+            val start = unloggedStartRow.coerceAtLeast(0)
+            if (lastContentRow >= start) {
+                for (r in start..lastContentRow) {
+                    emitLogRow(primaryScreen[r], primaryWrapped[r])
+                }
+                unloggedStartRow = (lastContentRow + 1).coerceAtMost(rows)
+            }
+        }
+        if (pendingLogLine.isNotEmpty()) {
+            val full = pendingLogLine.toString().trimEnd()
+            pendingLogLine.setLength(0)
+            callback.invoke(full)
+        }
     }
 
     fun flushPendingLogLine() {
@@ -1054,6 +1135,7 @@ class TerminalEmulator(
     fun clearPendingLogLine() {
         synchronized(lock) {
             pendingLogLine.setLength(0)
+            unloggedStartRow = if (!usingAltScreen) cursorRow.coerceIn(0, rows) else 0
         }
     }
 

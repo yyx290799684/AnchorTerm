@@ -3,6 +3,7 @@ package com.yangyx.AnchorTerm.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,12 +11,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
@@ -37,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -49,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -389,97 +396,161 @@ fun AppLockOverlay(
     val invalidTemplate = stringResource(R.string.lock_invalid_pin)
     val lockoutTemplate = stringResource(R.string.lock_locked_out)
 
-    Box(
+    val submitPin: () -> Unit = {
+        if (pinInput.length >= 4) {
+            when (val res = onVerifyPin(pinInput)) {
+                PinVerifyResult.Success -> errorText = null
+                is PinVerifyResult.Invalid -> {
+                    errorText = String.format(invalidTemplate, res.remainingAttempts)
+                    pinInput = ""
+                }
+                is PinVerifyResult.LockedOut -> {
+                    errorText = String.format(lockoutTemplate, res.remainingSeconds)
+                    pinInput = ""
+                }
+            }
+        }
+    }
+
+    val headerContent: @Composable (compact: Boolean) -> Unit = { compact ->
+        Box(
+            modifier = Modifier
+                .size(if (compact) 56.dp else 64.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(if (compact) 26.dp else 30.dp)
+            )
+        }
+        Text(
+            text = stringResource(R.string.lock_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = stringResource(R.string.lock_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+
+    val actionsContent: @Composable () -> Unit = {
+        if (biometricAvailable) {
+            Button(
+                onClick = onRequestBiometric,
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lock_biometric_button")
+            ) {
+                Icon(Icons.Filled.Fingerprint, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.lock_use_system_auth))
+            }
+        }
+        if (hasPin && !showPinField) {
+            TextButton(onClick = { showPinField = true }) {
+                Text(stringResource(R.string.lock_use_pin))
+            }
+        }
+        if (hasPin && showPinField) {
+            OutlinedTextField(
+                value = pinInput,
+                onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinInput = it },
+                label = { Text(stringResource(R.string.lock_use_pin)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.NumberPassword,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submitPin() }),
+                modifier = Modifier.fillMaxWidth().testTag("lock_pin_input")
+            )
+            if (errorText != null) {
+                Text(
+                    text = errorText.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Button(
+                onClick = submitPin,
+                enabled = pinInput.length >= 4,
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lock_unlock_pin_button")
+            ) {
+                Text(stringResource(R.string.action_confirm))
+            }
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
+            .safeDrawingPadding()
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth()
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 480.dp
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    horizontal = 24.dp,
+                    vertical = if (isLandscape) 12.dp else 24.dp
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
+            if (isLandscape) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.lock_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = stringResource(R.string.lock_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                if (biometricAvailable) {
-                    Button(
-                        onClick = onRequestBiometric,
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lock_biometric_button")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Fingerprint, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.lock_use_system_auth))
-                    }
-                }
-                if (hasPin && !showPinField) {
-                    TextButton(onClick = { showPinField = true }) {
-                        Text(stringResource(R.string.lock_use_pin))
-                    }
-                }
-                if (hasPin && showPinField) {
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinInput = it },
-                        label = { Text(stringResource(R.string.lock_use_pin)) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        modifier = Modifier.fillMaxWidth().testTag("lock_pin_input")
-                    )
-                    if (errorText != null) {
-                        Text(
-                            text = errorText.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+                        Column(
+                            modifier = Modifier.weight(0.9f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            headerContent(true)
+                        }
+                        VerticalDivider(
+                            modifier = Modifier.height(120.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
+                        Column(
+                            modifier = Modifier.weight(1.1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            actionsContent()
+                        }
                     }
-                    Button(
-                        onClick = {
-                            when (val res = onVerifyPin(pinInput)) {
-                                PinVerifyResult.Success -> errorText = null
-                                is PinVerifyResult.Invalid -> {
-                                    errorText = String.format(invalidTemplate, res.remainingAttempts)
-                                    pinInput = ""
-                                }
-                                is PinVerifyResult.LockedOut -> {
-                                    errorText = String.format(lockoutTemplate, res.remainingSeconds)
-                                    pinInput = ""
-                                }
-                            }
-                        },
-                        enabled = pinInput.length >= 4,
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lock_unlock_pin_button")
+                }
+            } else {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Text(stringResource(R.string.action_confirm))
+                        headerContent(false)
+                        actionsContent()
                     }
                 }
             }

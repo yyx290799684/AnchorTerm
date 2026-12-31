@@ -39,7 +39,7 @@ data class UserSettings(
     val foregroundServiceEnabled: Boolean = true,
     val notifyTransferDone: Boolean = true,
     val notifyDisconnect: Boolean = true,
-    val defaultConflictPolicy: ConflictPolicy = ConflictPolicy.OVERWRITE,
+    val defaultConflictPolicy: ConflictPolicy = ConflictPolicy.ASK,
     val sessionLoggingEnabled: Boolean = false,
     val showHiddenFiles: Boolean = false,
     val onboardingCompleted: Boolean = false,
@@ -74,7 +74,7 @@ class AppPreferences(private val context: Context) {
             notifyDisconnect = prefs[KEY_NOTIFY_DISCONNECT] ?: true,
             defaultConflictPolicy = prefs[KEY_CONFLICT_POLICY]?.let {
                 runCatching { ConflictPolicy.valueOf(it) }.getOrNull()
-            } ?: ConflictPolicy.OVERWRITE,
+            } ?: ConflictPolicy.ASK,
             sessionLoggingEnabled = prefs[KEY_SESSION_LOGGING] ?: false,
             showHiddenFiles = prefs[KEY_SHOW_HIDDEN] ?: false,
             onboardingCompleted = prefs[KEY_ONBOARDING] ?: false,
@@ -111,7 +111,7 @@ class AppPreferences(private val context: Context) {
                 notifyDisconnect = prefs[KEY_NOTIFY_DISCONNECT] ?: true,
                 defaultConflictPolicy = prefs[KEY_CONFLICT_POLICY]?.let {
                     runCatching { ConflictPolicy.valueOf(it) }.getOrNull()
-                } ?: ConflictPolicy.OVERWRITE,
+                } ?: ConflictPolicy.ASK,
                 sessionLoggingEnabled = prefs[KEY_SESSION_LOGGING] ?: false,
                 showHiddenFiles = prefs[KEY_SHOW_HIDDEN] ?: false,
                 onboardingCompleted = prefs[KEY_ONBOARDING] ?: false,

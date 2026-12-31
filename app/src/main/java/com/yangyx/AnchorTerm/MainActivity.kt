@@ -263,6 +263,9 @@ private fun MobileTermRoot(
     val passwordRetry by viewModel.terminalManager.passwordRetryRequest.collectAsStateWithLifecycle()
     val plaintextPrompt by viewModel.plaintextPromptSession.collectAsStateWithLifecycle()
     val fileBrowserState by viewModel.fileController.browserState.collectAsStateWithLifecycle()
+    val fileTabs by viewModel.fileController.tabs.collectAsStateWithLifecycle()
+    val activeFileTabId by viewModel.fileController.activeTabId.collectAsStateWithLifecycle()
+    val fileConflictPrompt by viewModel.fileController.activeConflictPrompt.collectAsStateWithLifecycle()
     val keyGenInProgress by viewModel.keyGenInProgress.collectAsStateWithLifecycle()
     val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
 
@@ -655,10 +658,18 @@ private fun MobileTermRoot(
 
                             NavDestination.FILES -> FilesScreen(
                                 browserState = fileBrowserState,
+                                tabs = fileTabs,
+                                activeTabId = activeFileTabId,
                                 fileCapableSessions = sessions.filter { it.protocol.supportsFiles },
                                 transfers = transfers,
                                 conflictPolicy = settings.defaultConflictPolicy,
+                                conflictPrompt = fileConflictPrompt,
                                 onConnectSession = { viewModel.openFilesForSession(it) },
+                                onSelectTab = { viewModel.fileController.selectTab(it) },
+                                onCloseTab = { viewModel.fileController.closeTab(it) },
+                                onReconnectTab = { viewModel.fileController.reconnectTab(it) },
+                                runningTransferCountForTab = { viewModel.fileController.runningTransferCountForTab(it) },
+                                findOpenTabId = { viewModel.fileController.findTabIdForSession(it) },
                                 onNavigateDir = { viewModel.fileController.loadDir(it) },
                                 onNavigateUp = { viewModel.fileController.navigateUp() },
                                 onRefresh = { viewModel.fileController.loadDir(fileBrowserState.currentPath) },
@@ -670,6 +681,9 @@ private fun MobileTermRoot(
                                 onSetSortMode = { viewModel.fileController.setSortMode(it) },
                                 onChangeConflictPolicy = { p ->
                                     viewModel.updateSettings { it.copy(defaultConflictPolicy = p) }
+                                },
+                                onResolveConflict = { id, policy ->
+                                    viewModel.fileController.resolveUploadConflict(id, policy)
                                 },
                                 onCreateDir = { viewModel.fileController.createDirectory(it) },
                                 onRenameFile = { f, name -> viewModel.fileController.renameFile(f, name) },

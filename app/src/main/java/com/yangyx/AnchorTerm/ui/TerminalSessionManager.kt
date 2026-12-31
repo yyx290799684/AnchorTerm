@@ -539,6 +539,7 @@ class TerminalSessionManager(
                 val msg = reason ?: "Disconnected"
                 sessionLogger.appendDiagnostic("Disconnected ${tab.config.host}:${tab.config.port} ($msg)")
                 emulator.writeText("\r\n\u001b[33m[AnchorTerm] $msg\u001b[0m\r\n")
+                emulator.flushPendingLogLine()
                 updateTab(tabId) {
                     it.copy(state = ConnectionState.DISCONNECTED, statusMessage = msg)
                 }
@@ -550,6 +551,7 @@ class TerminalSessionManager(
             override fun onError(error: ProtocolError) {
                 sessionLogger.appendDiagnostic("Error ${error.code.code} on ${tab.config.host}:${tab.config.port}: ${error.message}")
                 emulator.writeText("\r\n\u001b[31m[${error.code.code}] ${error.message}\u001b[0m\r\n\u001b[33mHint: ${error.actionHint}\u001b[0m\r\n")
+                emulator.flushPendingLogLine()
                 updateTab(tabId) {
                     it.copy(state = ConnectionState.ERROR, error = error, statusMessage = error.message)
                 }

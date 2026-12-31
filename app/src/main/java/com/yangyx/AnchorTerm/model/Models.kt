@@ -22,6 +22,7 @@ enum class AuthType {
 }
 
 enum class ConflictPolicy {
+    ASK,
     OVERWRITE,
     SKIP,
     RENAME

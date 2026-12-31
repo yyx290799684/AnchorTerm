@@ -1018,4 +1018,43 @@ class MobileTermUnitTest {
         assertEquals(longLine, committed.first())
         assertEquals("short-line-1", committed[1])
     }
+
+    @Test
+    fun terminalEmulatorCommitsCompletedLinesWithoutDroppingTailOrDuplicating() {
+        val committed = mutableListOf<String>()
+        val emu = TerminalEmulator(
+            initialCols = 40,
+            initialRows = 12,
+            onLineCommitted = { committed.add(it) }
+        )
+
+        val longLine = "X".repeat(55) + "END"
+        emu.writeText("first\r\n")
+        emu.writeText(longLine + "\r\n")
+        emu.writeText("last-with-newline\r\n")
+        emu.writeText("user@host:~$ ") // No trailing newline
+
+        // Completed lines must already be logged even though nothing scrolled off yet
+        assertEquals(listOf("first", longLine, "last-with-newline"), committed)
+
+        // Flush on stop/close/disconnect should capture the final partial prompt line exactly once
+        emu.flushPendingLogLine()
+        assertEquals(listOf("first", longLine, "last-with-newline", "user@host:~$"), committed)
+
+        // Subsequent flush must not duplicate
+        emu.flushPendingLogLine()
+        assertEquals(4, committed.size)
+
+        // Scrolling those logged lines off the top must not duplicate them either
+        emu.writeText("\r\n")
+        repeat(20) { i -> emu.writeText("after-$i\r\n") }
+        assertEquals("first", committed[0])
+        assertEquals(longLine, committed[1])
+        assertEquals("last-with-newline", committed[2])
+        assertEquals("user@host:~$", committed[3])
+        assertEquals(1, committed.count { it == "first" })
+        assertEquals(1, committed.count { it == longLine })
+        assertEquals(1, committed.count { it == "last-with-newline" })
+        assertEquals("after-19", committed.last())
+    }
 }
